@@ -1,6 +1,22 @@
 import NextAuth from "next-auth";
 import Authentik from "next-auth/providers/authentik";
 
+function parseCutoff(value: string | undefined) {
+  if (!value) return null;
+  const timestamp = Date.parse(value);
+  if (
+    !Number.isFinite(timestamp) ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ||
+    new Date(value.slice(0, 10)).toISOString().slice(0, 10) !== value.slice(0, 10)
+  ) {
+    console.error("Ignoring invalid SESSIONS_VALID_AFTER. Expected an ISO-8601 timestamp with Z or a UTC offset.");
+    return null;
+  }
+  return timestamp / 1000;
+}
+
+const sessionsValidAfter = parseCutoff(process.env.SESSIONS_VALID_AFTER);
+
 // Prisijungimas per esama Authentik (auth.kondev.app) OIDC.
 // Google login eina per Authentik. Admin = ADMIN_EMAIL (allowlist).
 export const { handlers, signIn, signOut, auth } = NextAuth({
@@ -16,6 +32,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   callbacks: {
     // Pazymime admina pagal el. pasta; vardas: name -> preferred_username (Authentik username)
     async jwt({ token, profile }) {
+      if (profile) {
+        token.authTime = Math.floor(Date.now() / 1000);
+      } else if (
+        sessionsValidAfter !== null &&
+        (typeof token.authTime !== "number" || token.authTime < sessionsValidAfter)
+      ) {
+        return null;
+      }
       if (profile?.email) {
         token.email = profile.email;
       }

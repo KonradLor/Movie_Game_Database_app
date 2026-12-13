@@ -11,6 +11,7 @@ declare module "next-auth" {
 
 declare module "next-auth/jwt" {
   interface JWT {
+    authTime?: number;
     isAdmin?: boolean;
     email?: string | null;
   }

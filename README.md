@@ -75,6 +75,7 @@ See [`.env.example`](./.env.example). Secrets (`.env`) are never committed.
 | `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` | IGDB (games) via Twitch |
 | `AUTHENTIK_ISSUER` / `AUTHENTIK_CLIENT_ID` / `AUTHENTIK_CLIENT_SECRET` | OIDC login |
 | `AUTH_SECRET` | Auth.js session secret |
+| `SESSIONS_VALID_AFTER` | Nurodžius UTC laiką (pvz., `2026-12-13T18:00:00Z`), anksčiau sukurtos sesijos ir sesijos be prisijungimo laiko nebegalioja. Tuščia reikšmė patikrą išjungia. |
 | `ADMIN_EMAIL` | E-mail granted admin rights |
 | `DATABASE_URL` / `POSTGRES_PASSWORD` | PostgreSQL connection |
 
