@@ -4,7 +4,13 @@ import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { getCurrentUser } from "./current-user";
+import { parseFriendCode, sameWork } from "./activity";
 import { areFriends } from "./friends";
+import { DEFAULT_VISIBILITY, canViewItem, visibleToFriend } from "./visibility";
+import { localPosterPath, publicPoster } from "./poster";
+
+// Rekomendacijos zinutes riba (FR-10); forma rodo skaitikli.
+const REC_MESSAGE_MAX = 200;
 
 async function ensureUser() {
   const user = await getCurrentUser();
@@ -18,12 +24,6 @@ export interface SocialState {
   error?: string; // i18n raktas (be "social." prefikso), pvz. "notFound"
 }
 
-function fdInt(fd: FormData, key: string): number | null {
-  const v = fd.get(key);
-  if (typeof v !== "string") return null;
-  const n = parseInt(v.trim(), 10);
-  return Number.isNaN(n) ? null : n;
-}
 function fdStr(fd: FormData, key: string, max: number): string | null {
   const v = fd.get(key);
   if (typeof v !== "string") return null;
@@ -39,7 +39,7 @@ export async function sendFriendRequestAction(
   fd: FormData
 ): Promise<SocialState> {
   const user = await ensureUser();
-  const num = fdInt(fd, "userNumber");
+  const num = parseFriendCode(fd.get("userNumber"));
   if (num === null || num <= 0) return { error: "badCode" };
   if (num === user.userNumber) return { error: "self" };
 
@@ -172,7 +172,7 @@ export async function sendRecommendationAction(
   const user = await ensureUser();
   const mediaId = fdStr(fd, "mediaId", 40);
   const toId = fdStr(fd, "toId", 40);
-  const message = fdStr(fd, "message", 500);
+  const message = fdStr(fd, "message", REC_MESSAGE_MAX);
   if (!mediaId || !toId) return { error: "badRequest" };
   if (toId === user.id) return { error: "self" };
 
@@ -181,8 +181,8 @@ export async function sendRecommendationAction(
     where: { id: mediaId, userId: user.id },
   });
   if (!media) return { error: "notFound" };
-  // Rekomenduoti galima tik VIESA irasa (nuoseklu su "draugai mato tik public")
-  if (media.visibility !== "PUBLIC") return { error: "notPublic" };
+  // Rekomenduoti galima tik draugams matoma irasa („Draugams“ arba „Visiems“)
+  if (!visibleToFriend(media.visibility)) return { error: "notPublic" };
 
   // Gavejas turi buti draugas
   if (!(await areFriends(user.id, toId))) return { error: "notFriend" };
@@ -216,5 +216,95 @@ export async function dismissRecommendationAction(fd: FormData) {
   const rec = await db.recommendation.findUnique({ where: { id } });
   if (!rec || rec.toId !== user.id) return;
   await db.recommendation.delete({ where: { id } });
+  revalidatePath("/", "layout");
+}
+
+// „Vėliau“: kortele dingsta is pradzios, bet rekomendacija lieka /rekomendacijos sarase.
+export async function laterRecommendationAction(fd: FormData) {
+  const user = await ensureUser();
+  const id = fdStr(fd, "id", 40);
+  if (!id) return;
+  await db.recommendation.updateMany({
+    where: { id, toId: user.id, readAt: null },
+    data: { readAt: new Date() },
+  });
+  revalidatePath("/", "layout");
+}
+
+// „Į „Noriu žiūrėti““: is rekomendacijos sukuriamas SAVO irasas. Kurinio duomenys
+// nukopijuojami is draugo iraso tik tada, jei gavejas ji vis dar gali matyti; kitu atveju
+// uztenka to, kas buvo atsiusta pacioje rekomendacijoje. Asmeniniai draugo laukai
+// (ivertinimas, mintys, datos) nekopijuojami niekada.
+export async function addRecommendationAction(fd: FormData) {
+  const user = await ensureUser();
+  const id = fdStr(fd, "id", 40);
+  if (!id) return;
+  const rec = await db.recommendation.findUnique({ where: { id } });
+  if (!rec || rec.toId !== user.id) return;
+
+  const source = rec.mediaId
+    ? await db.mediaItem.findUnique({
+        where: { id: rec.mediaId },
+        omit: { localPoster: false },
+        include: { tags: true, credits: true },
+      })
+    : null;
+  const media =
+    source && canViewItem(source, user.id, await areFriends(user.id, source.userId)) ? source : null;
+
+  const mine = await db.mediaItem.findMany({
+    where: { userId: user.id, type: rec.mediaType },
+    select: { title: true, tmdbId: true, igdbId: true },
+  });
+  const existing = mine.some((m) => sameWork(m, media ?? { title: rec.mediaTitle }));
+
+  if (!existing) {
+    try {
+      const created = await db.mediaItem.create({
+        data: {
+          userId: user.id,
+          type: rec.mediaType,
+          title: media?.title ?? rec.mediaTitle,
+          originalTitle: media?.originalTitle,
+          year: media?.year,
+          durationMin: media?.durationMin,
+          description: media?.description,
+          translations: media?.translations ?? undefined,
+          posterUrl: media ? media.posterUrl : publicPoster(rec.mediaPoster),
+          localPoster: media?.localPoster,
+          source: media?.source ?? "MANUAL",
+          tmdbId: media?.tmdbId,
+          tmdbKind: media?.tmdbKind,
+          igdbId: media?.igdbId,
+          status: "WATCHLIST",
+          watchCount: 0,
+          visibility: DEFAULT_VISIBILITY,
+          activityAt: new Date(),
+          tags: { create: (media?.tags ?? []).map((t) => ({ tagId: t.tagId })) },
+          credits: {
+            create: (media?.credits ?? []).map((c) => ({
+              role: c.role,
+              character: c.character,
+              personId: c.personId,
+              companyId: c.companyId,
+            })),
+          },
+        },
+      });
+      if (media?.localPoster) {
+        await db.mediaItem.update({
+          where: { id: created.id },
+          data: { posterUrl: localPosterPath(created.id) },
+        });
+      }
+    } catch (e) {
+      // Dvigubas paspaudimas: irasas jau sukurtas.
+      if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e;
+    }
+  }
+  await db.recommendation.updateMany({
+    where: { id: rec.id, readAt: null },
+    data: { readAt: new Date() },
+  });
   revalidatePath("/", "layout");
 }

@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { auth } from "@/auth";
 import { db } from "./db";
 import { decryptSecret, encryptSecret, isEncrypted } from "./secret-box";
@@ -23,7 +24,9 @@ export interface CurrentUser {
   followFeedSeenAt: Date | null;
 }
 
-export async function getCurrentUser(): Promise<CurrentUser | null> {
+// cache(): viena uzklausa per puslapio atvaizdavima. TopBar ir puslapis vartotojo praso
+// tuo paciu metu, tad be sito pirmas prisijungimas galejo kurti ta pati User du kartus.
+export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const session = await auth();
   const email = session?.user?.email ?? null;
   if (!email) return null;
@@ -79,7 +82,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     allowAdult: user.allowAdult,
     followFeedSeenAt: user.followFeedSeenAt,
   };
-}
+});
 
 // Patogus helperis: grazina userId arba neegzistuojanti raktą (kad uzklausa
 // negrazintu nieko, kai vartotojas neprisijunges).

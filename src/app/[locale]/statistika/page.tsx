@@ -1,180 +1,126 @@
-import { getTranslations, getLocale } from "next-intl/server";
+import type { Metadata } from "next";
+import { getFormatter, getLocale, getTranslations } from "next-intl/server";
+import type { MediaType } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/current-user";
 import { Link } from "@/i18n/navigation";
 import { pickText } from "@/lib/locale";
+import { pageTitleKey } from "@/lib/meta";
 import { totalHoursOf, hoursByType } from "@/lib/stats";
-import type { MediaType, Prisma } from "@prisma/client";
+import PageHead, { EmptyState } from "@/components/PageHead";
+import SignInNeeded from "@/components/SignInNeeded";
 
 const TYPES: MediaType[] = ["MOVIE", "SERIES", "ANIME", "DOCUMENTARY", "GAME"];
 
+export const generateMetadata = (): Promise<Metadata> => pageTitleKey("stats.title");
+
+function Bars({ title, rows }: { title: string; rows: { label: React.ReactNode; value: number; text: string }[] }) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  return (
+    <section className="surface p-5">
+      <h2 className="t-h3 mb-4">{title}</h2>
+      <dl className="grid gap-3">
+        {rows.map((r, i) => (
+          <div key={i} className="flex items-center gap-3 text-sm">
+            <dt className="w-28 shrink-0 text-fg-2">{r.label}</dt>
+            <dd className="flex flex-1 items-center gap-3">
+              <span aria-hidden="true" className="h-2 flex-1 overflow-hidden rounded-full bg-surface-2">
+                <span className="block h-full rounded-full bg-accent" style={{ width: `${(r.value / max) * 100}%` }} />
+              </span>
+              <span className="w-16 shrink-0 text-right tabular-nums">{r.text}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export default async function StatsPage() {
+  const user = await getCurrentUser();
+  if (!user) return <SignInNeeded />;
   const t = await getTranslations();
   const locale = await getLocale();
-  const user = await getCurrentUser();
-  const loggedIn = !!user;
+  const format = await getFormatter();
 
-  const where: Prisma.MediaItemWhereInput = {
-    status: "WATCHED",
-    userId: user?.id ?? "__no_user__",
-  };
-
-  const items = await db.mediaItem.findMany({ where });
-
-  const total = items.length;
+  const items = await db.mediaItem.findMany({ where: { status: "WATCHED", userId: user.id } });
   // Bendras laikas: filmams/serialams trukme*kartai, zaidimams zaista valandos.
-  const totalHours = totalHoursOf(items);
-
-  const byType = TYPES.map((ty) => ({
-    type: ty,
-    count: items.filter((i) => i.type === ty).length,
-  }));
-  const maxType = Math.max(1, ...byType.map((b) => b.count));
-
-  // Laikas pagal kategorija (valandomis) - kiek is viso praleista kiekvienai
-  const timeByType = TYPES.map((ty) => ({ type: ty, hours: hoursByType(items, ty) }));
-  const maxTypeHours = Math.max(1, ...timeByType.map((b) => b.hours));
-
-  const ratingDist = [1, 2, 3, 4, 5].map((r) => ({
-    rating: r,
-    count: items.filter((i) => i.rating === r).length,
-  }));
-  const maxRating = Math.max(1, ...ratingDist.map((b) => b.count));
-
-  const topRated = [...items]
-    .filter((i) => i.rating)
-    .sort((a, b) => (b.rating || 0) - (a.rating || 0))
-    .slice(0, 8);
-
-  const Bar = ({ value, max }: { value: number; max: number }) => (
-    <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/5">
-      <div
-        className="h-full rounded-full bg-gradient-to-r from-[var(--color-accent)] to-[var(--color-accent-2)]"
-        style={{ width: `${(value / max) * 100}%` }}
-      />
-    </div>
-  );
+  const hours = `${format.number(totalHoursOf(items))} ${t("stats.hoursUnit")}`;
+  const rated = items.filter((i) => i.rating);
+  const average = rated.length ? rated.reduce((s, i) => s + i.rating!, 0) / rated.length : null;
+  const top = [...rated].sort((a, b) => b.rating! - a.rating!).slice(0, 8);
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
-      <h1 className="text-gradient mb-8 text-3xl font-extrabold tracking-tight">
-        {t("stats.title")}
-      </h1>
-
-      {/* Suvestine */}
-      <div className="mb-8 grid grid-cols-2 gap-4">
-        <div className="glass p-6">
-          <p className="text-sm text-white/55">{t("stats.totalItems")}</p>
-          <p className="mt-1 text-4xl font-bold">{total}</p>
+    <main className="container-v2">
+      <PageHead title={t("stats.title")} lead={t("stats.lead")}>
+        <div className="flex items-center gap-2">
+          <span className="t-small text-fg-2">{t("actions.export")}:</span>
+          <a href="/api/export?format=json" className="btn btn-secondary btn-sm">JSON</a>
+          <a href="/api/export?format=csv" className="btn btn-secondary btn-sm">CSV</a>
         </div>
-        <div className="glass p-6">
-          <p className="text-sm text-white/55">{t("stats.totalHours")}</p>
-          <p className="mt-1 text-4xl font-bold">{totalHours}</p>
-        </div>
-      </div>
+      </PageHead>
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        {/* Pagal kategorija */}
-        <section className="glass p-6">
-          <h2 className="mb-4 text-sm font-semibold text-white/70">
-            {t("stats.byType")}
-          </h2>
-          <div className="space-y-3">
-            {byType.map((b) => (
-              <div key={b.type} className="flex items-center gap-3">
-                <span className="w-24 shrink-0 text-xs text-white/60">
-                  {t(`type.${b.type}`)}
-                </span>
-                <Bar value={b.count} max={maxType} />
-                <span className="w-6 shrink-0 text-right text-xs text-white/55">
-                  {b.count}
-                </span>
+      {items.length === 0 ? (
+        <EmptyState title={t("stats.empty")} text={t("stats.emptyText")}>
+          <Link href="/prideti" className="btn btn-primary">{t("home.addFirst")}</Link>
+        </EmptyState>
+      ) : (
+        <>
+          <dl className="mb-6 grid gap-6 md:grid-cols-3">
+            {[
+              [t("stats.totalItems"), format.number(items.length)],
+              [t("stats.totalHours"), hours],
+              [t("stats.average"), average ? `${format.number(average, { maximumFractionDigits: 1 })} / 5` : "—"],
+            ].map(([k, v]) => (
+              <div key={k} className="surface p-5">
+                <dt className="t-small text-fg-2">{k}</dt>
+                <dd className="t-h1 mt-1">{v}</dd>
               </div>
             ))}
+          </dl>
+          <div className="grid gap-6 md:grid-cols-2">
+            <Bars
+              title={t("stats.byType")}
+              rows={TYPES.map((ty) => {
+                const n = items.filter((i) => i.type === ty).length;
+                return { label: t(`type.${ty}`), value: n, text: format.number(n) };
+              })}
+            />
+            <Bars
+              title={t("stats.timeByType")}
+              rows={TYPES.map((ty) => {
+                const h = hoursByType(items, ty);
+                return { label: t(`type.${ty}`), value: h, text: `${format.number(h)} ${t("stats.hoursUnit")}` };
+              })}
+            />
+            <Bars
+              title={t("stats.ratingDist")}
+              rows={[5, 4, 3, 2, 1].map((r) => {
+                const n = items.filter((i) => i.rating === r).length;
+                return {
+                  label: <span className="text-star" role="img" aria-label={t("card.rating", { n: r })}>{"★".repeat(r)}</span>,
+                  value: n,
+                  text: format.number(n),
+                };
+              })}
+            />
+            <section className="surface p-5">
+              <h2 className="t-h3 mb-3">{t("stats.topRated")}</h2>
+              {top.length === 0 ? (
+                <p className="t-small text-fg-2">{t("stats.noRated")}</p>
+              ) : (
+                <ul className="divide-y divide-line text-sm">
+                  {top.map((i) => (
+                    <li key={i.id} className="flex items-center justify-between gap-3 py-2">
+                      <Link href={`/media/${i.id}`} className="min-w-0 truncate font-medium hover:underline">{pickText(i, locale).title}</Link>
+                      <span className="shrink-0 font-semibold text-star">★ {i.rating}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </div>
-        </section>
-
-        {/* Ivertinimu pasiskirstymas */}
-        <section className="glass p-6">
-          <h2 className="mb-4 text-sm font-semibold text-white/70">
-            {t("stats.ratingDist")}
-          </h2>
-          <div className="space-y-3">
-            {ratingDist.map((b) => (
-              <div key={b.rating} className="flex items-center gap-3">
-                <span className="w-24 shrink-0 text-xs text-amber-300">
-                  {"★".repeat(b.rating)}
-                </span>
-                <Bar value={b.count} max={maxRating} />
-                <span className="w-6 shrink-0 text-right text-xs text-white/55">
-                  {b.count}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
-      </div>
-
-      {/* Laikas pagal kategorija (valandomis) */}
-      <section className="glass mt-6 p-6">
-        <h2 className="mb-4 text-sm font-semibold text-white/70">
-          {t("stats.timeByType")}
-        </h2>
-        <div className="space-y-3">
-          {timeByType.map((b) => (
-            <div key={b.type} className="flex items-center gap-3">
-              <span className="w-24 shrink-0 text-xs text-white/60">
-                {t(`type.${b.type}`)}
-              </span>
-              <Bar value={b.hours} max={maxTypeHours} />
-              <span className="w-16 shrink-0 text-right text-xs text-white/55">
-                {b.hours} {t("stats.hoursUnit")}
-              </span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Eksportas (savo duomenu) */}
-      {loggedIn && (
-        <section className="glass mt-6 flex flex-wrap items-center gap-3 p-6">
-          <span className="text-sm font-semibold text-white/70">
-            {t("actions.export")}:
-          </span>
-          <a
-            href="/api/export?format=json"
-            className="rounded-lg bg-white/10 px-3 py-1.5 text-sm hover:bg-white/20"
-          >
-            JSON
-          </a>
-          <a
-            href="/api/export?format=csv"
-            className="rounded-lg bg-white/10 px-3 py-1.5 text-sm hover:bg-white/20"
-          >
-            CSV
-          </a>
-        </section>
-      )}
-
-      {/* Geriausiai ivertinti */}
-      {topRated.length > 0 && (
-        <section className="glass mt-6 p-6">
-          <h2 className="mb-4 text-sm font-semibold text-white/70">
-            {t("stats.topRated")}
-          </h2>
-          <div className="flex flex-wrap gap-3">
-            {topRated.map((i) => (
-              <Link
-                key={i.id}
-                href={`/media/${i.id}`}
-                className="rounded-lg bg-white/5 px-3 py-2 text-sm hover:bg-white/10"
-              >
-                {pickText(i, locale).title}{" "}
-                <span className="text-amber-300">★{i.rating}</span>
-              </Link>
-            ))}
-          </div>
-        </section>
+        </>
       )}
     </main>
   );

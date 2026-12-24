@@ -10,6 +10,8 @@ export default getRequestConfig(async ({ requestLocale }) => {
 
   return {
     locale,
+    // DB laikai saugomi UTC; rodomi Lietuvos laiku.
+    timeZone: "Europe/Vilnius",
     messages: (await import(`../../messages/${locale}.json`)).default,
   };
 });

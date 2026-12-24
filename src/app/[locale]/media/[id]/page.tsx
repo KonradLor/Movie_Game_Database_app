@@ -1,324 +1,260 @@
-import { getTranslations, getLocale } from "next-intl/server";
+import type { Metadata } from "next";
+import { cache } from "react";
+import { getFormatter, getLocale, getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
+import type { CreditRole } from "@prisma/client";
 import { Link } from "@/i18n/navigation";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/current-user";
 import { pickText } from "@/lib/locale";
-import { areFriends, getFriends } from "@/lib/friends";
-import {
-  deleteMedia,
-  refreshMediaAction,
-  markWatchedAction,
-  startPlayingAction,
-} from "@/lib/actions";
+import { genreLabels } from "@/lib/genres";
+import { pageTitle } from "@/lib/meta";
+import { areFriends, friendLabel, getFriends } from "@/lib/friends";
+import { canViewItem, publicName, visibleToFriend } from "@/lib/visibility";
+import { markWatchedAction, startPlayingAction } from "@/lib/actions";
+import EntryMenu from "@/components/EntryMenu";
+import Icon from "@/components/Icon";
+import Poster from "@/components/Poster";
+import { Breadcrumbs, type Crumb } from "@/components/PageHead";
 import RecommendButton from "@/components/RecommendButton";
-import ConfirmSubmitButton from "@/components/ConfirmSubmitButton";
+import VisibilityRow from "@/components/VisibilityRow";
 
-export default async function MediaDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  const t = await getTranslations();
-  const locale = await getLocale();
+const CAT_KEY = { MOVIE: "movies", SERIES: "series", ANIME: "anime", DOCUMENTARY: "documentaries", GAME: "games" } as const;
+const CREDITS: { role: CreditRole; key: string; max: number }[] = [
+  { role: "DIRECTOR", key: "directors", max: 10 },
+  { role: "ACTOR", key: "cast", max: 8 },
+  { role: "STUDIO", key: "studios", max: 10 },
+  { role: "DEVELOPER", key: "developers", max: 10 },
+  { role: "PUBLISHER", key: "publishers", max: 10 },
+];
+
+// Įrašas tik tam, kam leidžia matomumas; kitaip - tas pats 404 kaip neegzistuojančiam.
+// cache(): tą pačią patikrą naudoja ir puslapis, ir jo <title>.
+const load = cache(async (id: string) => {
   const user = await getCurrentUser();
-
-  const item = await db.mediaItem.findFirst({
+  const item = await db.mediaItem.findUnique({
     where: { id },
     include: {
       tags: { include: { tag: true } },
       credits: { include: { person: true, company: true } },
+      user: { select: { name: true, userNumber: true } },
     },
   });
+  if (!item) return null;
+  const isOwner = user?.id === item.userId;
+  const isFriend = !!user && !isOwner && (await areFriends(user.id, item.userId));
+  if (!canViewItem(item, user?.id ?? null, isFriend)) return null;
+  return { user, item, isOwner, isFriend };
+});
 
-  if (!item) notFound();
+type Params = { params: Promise<{ id: string }> };
 
-  const isOwner = !!user && user.id === item.userId;
-  if (!isOwner) {
-    // Ne savininkas mato tik VIESA (PUBLIC) draugo irasa
-    const canView =
-      !!user && item.visibility === "PUBLIC" && (await areFriends(user.id, item.userId));
-    if (!canView) notFound();
-  }
+export async function generateMetadata({ params }: Params): Promise<Metadata> {
+  const data = await load((await params).id);
+  const t = await getTranslations("notFound");
+  return pageTitle(data ? pickText(data.item, await getLocale()).title : t("title"));
+}
 
-  // Tik savininkas tvarko savo irasa
-  const admin = isOwner;
+export default async function MediaDetailPage({ params }: Params) {
+  const data = await load((await params).id);
+  if (!data) notFound();
+  const { user, item, isOwner, isFriend } = data;
 
-  // Rekomenduoti draugams galima tik savo viesa irasa (ir jei turi draugu)
-  const friends =
-    isOwner && item.visibility === "PUBLIC" ? await getFriends(user!.id) : [];
-
-  // Kai ziuri draugo irasa - parodom, kieno tai kolekcija
-  const owner = !isOwner
-    ? await db.user.findUnique({
-        where: { id: item.userId },
-        select: { name: true, userNumber: true },
-      })
-    : null;
-
+  const t = await getTranslations();
+  const locale = await getLocale();
+  const format = await getFormatter();
   const { title, description } = pickText(item, locale);
+  const isGame = item.type === "GAME";
+  const playable = isGame || item.type === "SERIES" || item.type === "ANIME";
+  const shareable = isOwner && visibleToFriend(item.visibility);
+  const friends = shareable ? await getFriends(user!.id) : [];
 
-  // Dedup pagal asmens/kompanijos id: saltinis (TMDB/IGDB) retkarciais grazina ta
-  // pati asmeni/kompanija du kartus tame paciame vaidmenyje (pvz. aktorius su dviem
-  // personazais) -> nerodom vardo du kartus.
-  const uniqBy = <T,>(arr: T[], id: (x: T) => string): T[] => [
-    ...new Map(arr.map((x) => [id(x), x])).values(),
+  // Lankytojui rodomas tik vardas; draugo kodas matomas tik draugams.
+  const ownerName = isFriend ? friendLabel(item.user) : (publicName(item.user.name) ?? t("visitor.member"));
+  const crumbs: Crumb[] = isOwner
+    ? [
+        { label: t("home.title"), href: "/" },
+        { label: t(`nav.${CAT_KEY[item.type]}`), href: `/?cat=${item.type}` },
+        { label: title },
+      ]
+    : isFriend
+      ? [
+          { label: t("friends.title"), href: "/draugai" },
+          { label: ownerName, href: `/draugai/${item.user.userNumber}` },
+          { label: title },
+        ]
+      : [{ label: t("nav.home"), href: "/" }, { label: title }];
+
+  // Vienas pagrindinis veiksmas pagal būseną (FR-07); kitas - meniu „Daugiau“.
+  const start = { action: "start" as const, label: t(isGame ? "now.startGame" : "now.startWatch") };
+  const watched = {
+    action: "watched" as const,
+    label:
+      item.status === "PLAYING"
+        ? t("now.finish")
+        : item.status === "WATCHED"
+          ? t(isGame ? "detail.playedAgain" : "detail.watchedAgain")
+          : t(isGame ? "detail.markPlayed" : "detail.markWatched"),
+  };
+  const [primary, alt] =
+    item.status === "PLAYING" ? [watched, null] : playable ? [start, watched] : [watched, start];
+
+  // Saltinis retkarciais grazina ta pati asmeni du kartus -> vardas rodomas viena karta.
+  const credits = CREDITS.map(({ role, key, max }) => {
+    const seen = new Map<string, { href: string; name: string }>();
+    for (const c of item.credits) {
+      if (c.role !== role) continue;
+      if (c.person) seen.set(c.person.id, { href: `/asmuo/${c.person.id}`, name: c.person.name });
+      else if (c.company) seen.set(c.company.id, { href: `/studija/${c.company.id}`, name: c.company.name });
+    }
+    return { key, list: [...seen.values()].slice(0, max) };
+  }).filter((c) => c.list.length > 0);
+
+  const day = (d: Date) => format.dateTime(d, { dateStyle: "medium", timeZone: "UTC" });
+  const statusLabel = t(`${isGame ? "statusGame" : "status"}.${item.status}`);
+  const facts: { label: string; value: React.ReactNode }[] = [
+    {
+      label: t(isOwner ? "detail.myRating" : "form.rating"),
+      value: item.rating ? (
+        <>
+          <span className="text-star" aria-hidden="true">
+            {"★".repeat(item.rating)}
+            <span className="text-fg-3">{"☆".repeat(5 - item.rating)}</span>
+          </span>{" "}
+          {item.rating} / 5
+        </>
+      ) : (
+        <span className="text-fg-2">{t("detail.notRated")}</span>
+      ),
+    },
+    {
+      label: t(isGame ? "detail.timesPlayed" : "detail.timesWatched"),
+      value: item.status === "WATCHLIST" ? t("detail.notYet") : t("card.times", { count: item.watchCount }),
+    },
+    { label: t("form.status"), value: statusLabel },
   ];
-  const actors = uniqBy(
-    item.credits.filter((c) => c.role === "ACTOR" && c.person),
-    (c) => c.person!.id
-  );
-  const directors = uniqBy(
-    item.credits.filter((c) => c.role === "DIRECTOR" && c.person),
-    (c) => c.person!.id
-  );
-  const studios = uniqBy(
-    item.credits.filter((c) => c.role === "STUDIO" && c.company),
-    (c) => c.company!.id
-  );
-  const developers = uniqBy(
-    item.credits.filter((c) => c.role === "DEVELOPER" && c.company),
-    (c) => c.company!.id
-  );
-  const publishers = uniqBy(
-    item.credits.filter((c) => c.role === "PUBLISHER" && c.company),
-    (c) => c.company!.id
-  );
+  const extra: [string, string][] = [];
+  if (item.firstWatched) extra.push([t("form.firstWatched"), day(item.firstWatched)]);
+  if (item.lastWatched) extra.push([t("form.lastWatched"), day(item.lastWatched)]);
+  if (item.platform) extra.push([t("gameFields.platform"), t(`platform.${item.platform}`)]);
+  if (item.playedHours != null) extra.push([t("gameFields.playedHours"), `${format.number(item.playedHours)} ${t("stats.hoursUnit")}`]);
+  if (item.beatenHours != null) extra.push([t("gameFields.beatenHours"), `${format.number(item.beatenHours)} ${t("stats.hoursUnit")}`]);
+  if (item.platinum) extra.push([t("gameFields.platinum"), "🏆"]);
+
+  const source = item.igdbId ? "IGDB" : item.tmdbId ? "TMDB" : null;
+  const meta = [t(`type.${item.type}`), item.year, item.durationMin && `${item.durationMin} ${t("card.minutes")}`]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
-    <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mb-6 flex items-center justify-between">
-        <Link href="/" className="text-sm text-white/60 hover:text-white">
-          ← {t("actions.back")}
-        </Link>
-        {admin && (
-          <div className="flex items-center gap-2">
-            {item.status === "PLAYING" ? (
-              <form action={markWatchedAction}>
-                <input type="hidden" name="id" value={item.id} />
-                <button className="rounded-lg bg-emerald-500/20 px-3 py-1.5 text-sm text-emerald-300 hover:bg-emerald-500/30">
-                  ✓ {t("now.finish")}
-                </button>
-              </form>
-            ) : (
-              <>
-                {(item.type === "GAME" || item.type === "SERIES" || item.type === "ANIME") && (
-                  <form action={startPlayingAction}>
-                    <input type="hidden" name="id" value={item.id} />
-                    <button className="rounded-lg bg-[var(--color-accent)]/20 px-3 py-1.5 text-sm text-[var(--color-accent)] hover:bg-[var(--color-accent)]/30">
-                      ▶ {t(item.type === "GAME" ? "now.startGame" : "now.startWatch")}
-                    </button>
-                  </form>
-                )}
-                {item.status === "WATCHLIST" && (
-                  <form action={markWatchedAction}>
-                    <input type="hidden" name="id" value={item.id} />
-                    <button className="rounded-lg bg-emerald-500/20 px-3 py-1.5 text-sm text-emerald-300 hover:bg-emerald-500/30">
-                      ✓ {t("watchlist.markWatched")}
-                    </button>
-                  </form>
-                )}
-              </>
-            )}
-            <Link
-              href={`/media/${item.id}/redaguoti`}
-              className="rounded-lg bg-white/10 px-3 py-1.5 text-sm hover:bg-white/20"
-            >
-              {t("actions.edit")}
-            </Link>
-            {(item.tmdbId || item.igdbId) && (
-              <form action={refreshMediaAction}>
-                <input type="hidden" name="id" value={item.id} />
-                <button className="rounded-lg bg-white/10 px-3 py-1.5 text-sm hover:bg-white/20">
-                  {t("actions.refresh")}
-                </button>
-              </form>
-            )}
-            {/* Negrįžtamas veiksmas: atskirtas nuo kitų mygtukų ir klausia patvirtinimo (LD4 E-3, P-09) */}
-            <form action={deleteMedia} className="sm:ml-4">
-              <input type="hidden" name="id" value={item.id} />
-              <ConfirmSubmitButton
-                confirmText={t("actions.confirmDelete")}
-                className="rounded-lg bg-red-500/20 px-3 py-1.5 text-sm text-red-300 hover:bg-red-500/30"
-              >
-                {t("actions.delete")}
-              </ConfirmSubmitButton>
-            </form>
+    <main className="container-v2">
+      <Breadcrumbs items={crumbs} />
+      <div className="grid-12 mt-5">
+        <div className="col-span-12 md:col-span-3">
+          <div className="max-w-[282px]">
+            <Poster url={item.posterUrl} title={title} eager className="!rounded-xl border border-line" />
+            {source && <p className="t-caption mt-2 font-normal text-fg-3">{t("detail.source", { source })}</p>}
           </div>
-        )}
-      </div>
-
-      <div className="glass flex flex-col gap-6 p-6 sm:flex-row">
-        <div className="mx-auto w-48 shrink-0 self-start overflow-hidden rounded-xl bg-white/5 sm:mx-0">
-          {item.posterUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={item.posterUrl} alt={title} className="aspect-[2/3] w-full object-cover" />
-          ) : (
-            <div className="flex aspect-[2/3] items-center justify-center text-xs text-white/55">
-              —
-            </div>
-          )}
         </div>
 
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-bold">{title}</h1>
-          {item.originalTitle && item.originalTitle !== title && (
-            <p className="text-sm text-white/55">{item.originalTitle}</p>
-          )}
-          {owner && (
-            <p className="mt-1 text-xs text-[var(--color-accent)]/80">
-              {t("friendCol.title", { name: owner.name || `#${owner.userNumber}` })}
-            </p>
-          )}
-
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded bg-white/10 px-2 py-0.5">{t(`type.${item.type}`)}</span>
-            {item.year && <span className="text-white/60">{item.year}</span>}
-            {item.durationMin && (
-              <span className="text-white/60">
-                {item.durationMin} {t("card.minutes")}
-              </span>
+        <div className="col-span-12 grid content-start gap-6 md:col-span-9">
+          <div>
+            <p className="t-over !text-accent">{meta}</p>
+            <h1 className="t-display mt-1 break-words">{title}</h1>
+            {item.originalTitle && item.originalTitle !== title && (
+              <p className="mt-1 text-fg-2">{t("form.originalTitle")}: {item.originalTitle}</p>
             )}
-            <span className="rounded bg-white/5 px-2 py-0.5 text-white/55">
-              {t(`visibility.${item.visibility}`)}
-            </span>
-          </div>
-
-          {item.rating && (
-            <p className="mt-2 text-[var(--color-accent)]">{"★".repeat(item.rating)}</p>
-          )}
-          <p className="mt-1 text-sm text-white/60">
-            {t(item.type === "GAME" ? "card.playedTimes" : "card.watchedTimes", {
-              count: item.watchCount,
-            })}
-          </p>
-
-          {/* Zaidimo asmeniniai duomenys */}
-          {item.type === "GAME" &&
-            (item.platform || item.playedHours != null || item.beatenHours != null || item.platinum) && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                {item.platform && (
-                  <span className="rounded bg-white/10 px-2 py-0.5 text-white/70">
-                    {t(`platform.${item.platform}`)}
-                  </span>
-                )}
-                {item.playedHours != null && (
-                  <span className="text-white/60">
-                    {t("gameFields.playedHours")}: {item.playedHours} h
-                  </span>
-                )}
-                {item.beatenHours != null && (
-                  <span className="text-white/60">
-                    {t("gameFields.beatenHours")}: {item.beatenHours} h
-                  </span>
-                )}
-                {item.platinum && (
-                  <span className="rounded bg-amber-500/20 px-2 py-0.5 font-medium text-amber-300">
-                    🏆 {t("gameFields.platinum")}
-                  </span>
-                )}
+            {!isOwner && (
+              <p className="t-small mt-3 flex items-center gap-2 text-fg-2">
+                <span className="avatar" aria-hidden="true">{ownerName.replace("#", "").charAt(0).toUpperCase()}</span>
+                {t("detail.entryOf", { name: ownerName })}
+              </p>
+            )}
+            {isOwner && (
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <form action={primary!.action === "start" ? startPlayingAction : markWatchedAction}>
+                  <input type="hidden" name="id" value={item.id} />
+                  <button type="submit" className="btn btn-primary">
+                    <Icon name={primary!.action === "start" ? "play" : "check"} /> {primary!.label}
+                  </button>
+                </form>
+                <RecommendButton
+                  mediaId={item.id}
+                  title={title}
+                  shareable={shareable}
+                  friends={friends.map((f) => ({ id: f.id, label: friendLabel(f) }))}
+                />
+                <Link href={`/media/${item.id}/redaguoti`} className="btn btn-secondary">
+                  <Icon name="edit" /> {t("actions.edit")}
+                </Link>
+                <EntryMenu id={item.id} title={title} source={source} alt={alt} />
               </div>
             )}
+          </div>
 
-          {item.opinion && (
-            <p className="mt-3 rounded-lg bg-white/5 p-3 text-sm italic text-white/80">
-              {item.opinion}
-            </p>
-          )}
-          {description && (
-            <p className="mt-3 text-sm text-white/70">{description}</p>
-          )}
+          {isOwner && <VisibilityRow id={item.id} value={item.visibility} />}
 
+          <section className="surface p-5">
+            <h2 className="t-h3">{t(isOwner ? "detail.myEntry" : "detail.entry")}</h2>
+            <dl className="mt-4 grid gap-4 md:grid-cols-3">
+              {facts.map((f) => (
+                <div key={f.label} className="surface-2 px-4 py-3">
+                  <dt className="t-caption font-normal text-fg-3">{f.label}</dt>
+                  <dd className="t-h3">{f.value}</dd>
+                </div>
+              ))}
+            </dl>
+            {extra.length > 0 && (
+              <dl className="t-small mt-4 flex flex-wrap gap-x-8 gap-y-2">
+                {extra.map(([k, v]) => (
+                  <div key={k} className="flex gap-2">
+                    <dt className="text-fg-3">{k}:</dt>
+                    <dd className="font-medium">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {item.opinion ? (
+              <blockquote className="mt-4 whitespace-pre-wrap break-words border-l-2 border-accent pl-4">{item.opinion}</blockquote>
+            ) : (
+              isOwner && (
+                <div className="dashed mt-4 flex flex-wrap items-center justify-between gap-3 p-4">
+                  <div>
+                    <p className="t-small font-semibold">{t("detail.noOpinion")}</p>
+                    <p className="t-small text-fg-2">{t("detail.noOpinionHint")}</p>
+                  </div>
+                  <Link href={`/media/${item.id}/redaguoti#mintys`} className="btn btn-secondary btn-sm">
+                    <Icon name="plus" /> {t("detail.writeOpinion")}
+                  </Link>
+                </div>
+              )
+            )}
+          </section>
+
+          {description && <p className="max-w-[760px] whitespace-pre-line text-fg-2">{description}</p>}
           {item.tags.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {item.tags.map((x) => (
-                <span key={x.tagId} className="rounded-full bg-white/10 px-2 py-0.5 text-xs">
-                  {x.tag.name}
-                </span>
+            <ul className="flex flex-wrap gap-2" aria-label={t("detail.genres")}>
+              {genreLabels(item.tags.map((x) => x.tag.name), locale).map((g) => (
+                <li key={g} className="badge px-4 py-1">{g}</li>
               ))}
-            </div>
+            </ul>
           )}
-
-          {directors.length > 0 && (
-            <p className="mt-3 text-sm text-white/60">
-              <span className="text-white/55">{t("credits.directors")} </span>
-              {directors.map((c, idx) => (
-                <span key={c.id}>
-                  {idx > 0 && ", "}
-                  <Link href={`/asmuo/${c.person!.id}`} className="hover:text-white hover:underline">
-                    {c.person!.name}
-                  </Link>
-                </span>
+          {credits.length > 0 && (
+            <dl className="surface grid grid-cols-[128px_1fr] gap-x-4 gap-y-3 p-5 text-sm">
+              {credits.map((c) => (
+                <div key={c.key} className="contents">
+                  <dt className="text-fg-3">{t(`credits.${c.key}`)}</dt>
+                  <dd>
+                    {c.list.map((x, i) => (
+                      <span key={x.href}>
+                        {i > 0 && ", "}
+                        <Link href={x.href} className="underline decoration-line underline-offset-4 hover:decoration-accent">{x.name}</Link>
+                      </span>
+                    ))}
+                  </dd>
+                </div>
               ))}
-            </p>
-          )}
-          {actors.length > 0 && (
-            <p className="mt-1 text-sm text-white/60">
-              <span className="text-white/55">{t("credits.cast")} </span>
-              {actors.slice(0, 8).map((c, idx) => (
-                <span key={c.id}>
-                  {idx > 0 && ", "}
-                  <Link href={`/asmuo/${c.person!.id}`} className="hover:text-white hover:underline">
-                    {c.person!.name}
-                  </Link>
-                </span>
-              ))}
-            </p>
-          )}
-          {studios.length > 0 && (
-            <p className="mt-1 text-sm text-white/60">
-              <span className="text-white/55">{t("credits.studios")} </span>
-              {studios.map((c, idx) => (
-                <span key={c.id}>
-                  {idx > 0 && ", "}
-                  <Link href={`/studija/${c.company!.id}`} className="hover:text-white hover:underline">
-                    {c.company!.name}
-                  </Link>
-                </span>
-              ))}
-            </p>
-          )}
-          {developers.length > 0 && (
-            <p className="mt-1 text-sm text-white/60">
-              <span className="text-white/55">{t("credits.developers")} </span>
-              {developers.map((c, idx) => (
-                <span key={c.id}>
-                  {idx > 0 && ", "}
-                  <Link href={`/studija/${c.company!.id}`} className="hover:text-white hover:underline">
-                    {c.company!.name}
-                  </Link>
-                </span>
-              ))}
-            </p>
-          )}
-          {publishers.length > 0 && (
-            <p className="mt-1 text-sm text-white/60">
-              <span className="text-white/55">{t("credits.publishers")} </span>
-              {publishers.map((c, idx) => (
-                <span key={c.id}>
-                  {idx > 0 && ", "}
-                  <Link href={`/studija/${c.company!.id}`} className="hover:text-white hover:underline">
-                    {c.company!.name}
-                  </Link>
-                </span>
-              ))}
-            </p>
-          )}
-
-          {/* Rekomenduoti draugui - tik savo viesa irasa */}
-          {isOwner && item.visibility === "PUBLIC" && (
-            <RecommendButton
-              mediaId={item.id}
-              friends={friends.map((f) => ({
-                id: f.id,
-                userNumber: f.userNumber,
-                name: f.name,
-              }))}
-            />
-          )}
-          {isOwner && item.visibility !== "PUBLIC" && (
-            <p className="mt-4 text-xs text-white/55">{t("rec.notPublicHint")}</p>
+            </dl>
           )}
         </div>
       </div>

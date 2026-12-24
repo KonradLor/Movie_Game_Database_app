@@ -1,17 +1,46 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { getLocale } from "next-intl/server";
-import type { MediaType, Visibility, MediaStatus, GamePlatform, Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import type { GamePlatform, MediaStatus, MediaType } from "@prisma/client";
+import { redirect } from "@/i18n/navigation";
 import { db } from "./db";
 import { getCurrentUser } from "./current-user";
 import { encryptSecret } from "./secret-box";
 import { resolveTmdb, resolveTwitch } from "./api-keys";
-import { importFromTmdb, importFromIgdb } from "./media-cache";
+import {
+  ADULT_BLOCKED,
+  NEED_KEYS,
+  NO_SOURCE,
+  importFromIgdb,
+  importFromTmdb,
+  refreshFromSource,
+  type PersonalFields,
+} from "./media-cache";
 import { cachePersonWorks } from "./people-cache";
-import { tmdbLang } from "./locale";
-import type { TmdbMediaType } from "./tmdb";
+import { canonicalTag } from "./genres";
+import { isPosterUpload, isPosterUrl, localPosterPath } from "./poster";
+import { DEFAULT_VISIBILITY, parseVisibility } from "./visibility";
+import { APP_LOCALES, tmdbLang, toAppLocale, type MediaTranslations } from "./locale";
+
+const MEDIA_TYPES: readonly MediaType[] = ["MOVIE", "SERIES", "ANIME", "DOCUMENTARY", "GAME"];
+const STATUSES: readonly MediaStatus[] = ["WATCHED", "PLAYING", "WATCHLIST"];
+const PLATFORMS: readonly GamePlatform[] = [
+  "PC", "STEAM", "PLAYSTATION", "XBOX", "NINTENDO_SWITCH", "MOBILE", "OTHER",
+];
+
+// Formos atsakymas: klaidos raktas (messages: formError.*). Sėkmės atveju - redirect.
+export interface EntryState {
+  error?: "login" | "title" | "poster" | "exists" | "needKeys" | "adult" | "source" | "notFound";
+  id?: string; // jau esančio įrašo id (error = "exists")
+}
+
+// Trumpų veiksmų (atnaujinti iš šaltinio) atsakymas.
+export interface ActionState {
+  ok?: boolean;
+  error?: "needKeys" | "noSource" | "adult" | "source";
+}
 
 // Bet kuris PRISIJUNGES vartotojas gali tvarkyti SAVO dienorasti.
 async function ensureUser() {
@@ -21,180 +50,289 @@ async function ensureUser() {
 }
 
 // Patvirtina, kad irasas priklauso DABARTINIAM vartotojui (kitaip - klaida).
-async function ensureOwned(id: string, userId: string) {
+async function ensureOwned(id: string | null, userId: string) {
+  if (!id) throw new Error("Truksta id");
   const owned = await db.mediaItem.findFirst({ where: { id, userId } });
   if (!owned) throw new Error("Irasas nerastas arba ne jusu");
   return owned;
 }
 
+// Peradresavimas išlaikant vartotojo kalbą (/lt/..., /de/...).
+async function go(href: string): Promise<never> {
+  revalidatePath("/", "layout");
+  return redirect({ href, locale: await getLocale() });
+}
+
 // --- Pagalbiniai FormData parseriai ---
-function str(fd: FormData, key: string): string | null {
+function str(fd: FormData, key: string, max = 20_000): string | null {
   const v = fd.get(key);
   if (typeof v !== "string") return null;
   const t = v.trim();
-  return t === "" ? null : t;
+  return t === "" ? null : t.slice(0, max);
 }
-function int(fd: FormData, key: string): number | null {
-  const v = str(fd, key);
-  if (v === null) return null;
-  const n = parseInt(v, 10);
-  return Number.isNaN(n) ? null : n;
-}
-function date(fd: FormData, key: string): Date | null {
-  const v = str(fd, key);
-  if (v === null) return null;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-function float(fd: FormData, key: string): number | null {
+function num(fd: FormData, key: string, min: number, max: number): number | null {
   const v = str(fd, key);
   if (v === null) return null;
   const n = parseFloat(v.replace(",", "."));
-  return Number.isNaN(n) ? null : n;
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : null;
 }
-function bool(fd: FormData, key: string): boolean {
-  return fd.get(key) !== null;
+function int(fd: FormData, key: string, min: number, max: number): number | null {
+  const n = num(fd, key, min, max);
+  return n === null ? null : Math.trunc(n);
+}
+function date(fd: FormData, key: string): Date | null {
+  const v = str(fd, key);
+  if (v === null || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+function oneOf<T extends string>(fd: FormData, key: string, allowed: readonly T[]): T | null {
+  const v = str(fd, key);
+  return v !== null && (allowed as readonly string[]).includes(v) ? (v as T) : null;
 }
 
-// Tipai, kuriuos galima "dabar zaisti/ziureti" (PLAYING busena). Filmui/dokumentikai
-// tokia busena netaikoma - jie viena karta perziurimi, ne testinis procesas.
-function isPlayableType(type: MediaType | null | undefined): boolean {
-  return type === "GAME" || type === "SERIES" || type === "ANIME";
+const isUniqueError = (e: unknown) =>
+  e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
+
+function sourceError(e: unknown): "adult" | "needKeys" | "noSource" | "source" {
+  const m = e instanceof Error ? e.message : "";
+  if (m === ADULT_BLOCKED) return "adult";
+  if (m === NEED_KEYS) return "needKeys";
+  if (m === NO_SOURCE) return "noSource";
+  console.error("[actions] šaltinio klaida:", m);
+  return "source";
 }
 
-// Zaidimo laukai is FormData (tik jei tipas GAME; kitaip null/false).
-function gameFields(fd: FormData, type: MediaType | null | undefined) {
+// Kartai: „noriu žiūrėti“ dar 0, o pažiūrėtas įrašas bent 1.
+function countFor(status: MediaStatus, given: number | null): number {
+  if (status === "WATCHED") return Math.max(1, given ?? 1);
+  return given ?? 0;
+}
+
+// 2 ir 3 žingsnio laukai (įspūdžiai ir matomumas) - tie patys pridedant ir redaguojant.
+function personalFields(fd: FormData, type: MediaType) {
   const isGame = type === "GAME";
+  const status = oneOf(fd, "status", STATUSES) ?? "WATCHED";
   return {
-    platform: isGame ? ((str(fd, "platform") as GamePlatform | null) ?? null) : null,
-    playedHours: isGame ? float(fd, "playedHours") : null,
-    beatenHours: isGame ? float(fd, "beatenHours") : null,
-    platinum: isGame ? bool(fd, "platinum") : false,
+    status,
+    rating: int(fd, "rating", 1, 5),
+    opinion: str(fd, "opinion"),
+    watchCount: countFor(status, int(fd, "watchCount", 0, 100_000)),
+    // Žaidimams datos formoje nerodomos: undefined = palikti, kaip yra.
+    firstWatched: isGame ? undefined : date(fd, "firstWatched"),
+    lastWatched: isGame ? undefined : date(fd, "lastWatched"),
+    platform: isGame ? oneOf(fd, "platform", PLATFORMS) : null,
+    playedHours: isGame ? num(fd, "playedHours", 0, 100_000) : null,
+    beatenHours: isGame ? num(fd, "beatenHours", 0, 100_000) : null,
+    platinum: isGame && fd.get("platinum") !== null,
   };
 }
 
-// Ziurejimo laukai is FormData (REDAGUOJANT). Zaidimams formoje sie laukai
-// NErodomi, tad ju NEnusiunciam ir NEkeiciam (undefined = palikti kaip yra) -
-// kitaip redaguojant zaidima tyliai istrintume firstWatched/lastWatched
-// (jos legaliai atsiranda per "pazymeti ziuretu") ir durationMin.
-function watchFieldsUpdate(fd: FormData, type: MediaType | null | undefined) {
-  if (type === "GAME") {
-    return {
-      durationMin: undefined,
-      // Zaidimams "kiek kartu praejau" (watchCount) redaguojamas savo lauke game
-      // fieldset'e, tad ji skaitom; durationMin/firstWatched/lastWatched formoje
-      // nerodomi -> nekeiciam.
-      watchCount: int(fd, "watchCount") ?? undefined,
-      firstWatched: undefined,
-      lastWatched: undefined,
-    };
-  }
-  return {
-    durationMin: int(fd, "durationMin"),
-    watchCount: int(fd, "watchCount") ?? undefined,
-    firstWatched: date(fd, "firstWatched"),
-    lastWatched: date(fd, "lastWatched"),
-  };
+function parseTags(csv: string | null): string[] {
+  return [
+    ...new Set((csv ?? "").split(",").map((t) => canonicalTag(t).slice(0, 60)).filter(Boolean)),
+  ];
 }
 
-async function syncTagsFromString(mediaId: string, tagsCsv: string | null) {
-  const names = (tagsCsv || "")
-    .split(",")
-    .map((t) => t.trim())
-    .filter(Boolean);
-
-  await db.tagOnMedia.deleteMany({ where: { mediaId } });
+async function addTags(mediaId: string, names: string[]) {
   for (const name of names) {
-    const tag = await db.tag.upsert({
-      where: { name },
+    const tag = await db.tag.upsert({ where: { name }, update: {}, create: { name } });
+    await db.tagOnMedia.upsert({
+      where: { mediaId_tagId: { mediaId, tagId: tag.id } },
       update: {},
-      create: { name },
+      create: { mediaId, tagId: tag.id },
     });
-    await db.tagOnMedia.create({ data: { mediaId, tagId: tag.id } });
   }
 }
 
-// ----------------------------------------------------------------------
-// RANKINIS sukurimas
-// ----------------------------------------------------------------------
-export async function createManualMedia(fd: FormData) {
-  const user = await ensureUser();
+// Pavadinimai ir aprašai trimis kalbomis (FR-06): title_lt, description_lt ir t. t.
+function readTranslations(fd: FormData): MediaTranslations {
+  const out: MediaTranslations = {};
+  for (const loc of APP_LOCALES) {
+    const title = str(fd, `title_${loc}`, 500);
+    const description = str(fd, `description_${loc}`);
+    if (title || description) {
+      out[loc] = { ...(title ? { title } : {}), ...(description ? { description } : {}) };
+    }
+  }
+  return out;
+}
 
-  const type = (str(fd, "type") as MediaType) || "MOVIE";
-  // PLAYING leidziama tik playable tipams (apsauga nuo pasenusio select ar tampymo).
-  let status = (str(fd, "status") as MediaStatus) || "WATCHED";
-  if (status === "PLAYING" && !isPlayableType(type)) status = "WATCHED";
-  const media = await db.mediaItem.create({
-    data: {
-      userId: user.id,
-      type,
-      title: str(fd, "title") || "(be pavadinimo)",
-      originalTitle: str(fd, "originalTitle"),
-      year: int(fd, "year"),
-      durationMin: int(fd, "durationMin"),
-      description: str(fd, "description"),
-      posterUrl: str(fd, "posterUrl"),
-      rating: int(fd, "rating"),
-      opinion: str(fd, "opinion"),
-      status,
-      watchCount: int(fd, "watchCount") ?? 1,
-      firstWatched: date(fd, "firstWatched"),
-      lastWatched: date(fd, "lastWatched"),
-      visibility: (str(fd, "visibility") as Visibility) || "PUBLIC",
-      source: "MANUAL",
-      activityAt: new Date(), // naujas irasas = veikla (sekimo srautui)
-      ...gameFields(fd, type),
-    },
-  });
+// Bazinis tekstas (stulpeliai title / description) = atsarginis, kai kalbos versijos nėra.
+function baseText(tr: MediaTranslations, locale: string, field: "title" | "description") {
+  const order = ["en", toAppLocale(locale), ...APP_LOCALES] as const;
+  for (const l of order) if (tr[l]?.[field]) return tr[l]![field]!;
+  return null;
+}
 
-  await syncTagsFromString(media.id, str(fd, "tags"));
-  revalidatePath("/", "layout");
-  redirect("/");
+// Plakato laukas: https adresas, įkeltas paveikslėlis (data URI) arba tuščia.
+// Nepakeista sena reikšmė priimama visada: anksčiau tiko ir http adresai.
+function readPoster(fd: FormData, old?: { id: string; posterUrl: string | null }): { bad: boolean; url: string | null; upload: string | null } {
+  const raw = fd.get("posterUrl");
+  const v = typeof raw === "string" ? raw.trim() : "";
+  if (!v) return { bad: false, url: null, upload: null };
+  if (v.startsWith("data:")) {
+    return isPosterUpload(v)
+      ? { bad: false, url: null, upload: v }
+      : { bad: true, url: null, upload: null };
+  }
+  return { bad: v !== old?.posterUrl && !isPosterUrl(v, old?.id), url: v, upload: null };
+}
+
+// ----------------------------------------------------------------------
+// Naujas įrašas: iš TMDB / IGDB arba rankinis. Niekas neišsaugoma, kol
+// nepaspausta „Išsaugoti įrašą“ (LD4 E-4).
+// ----------------------------------------------------------------------
+export async function createEntryAction(_prev: EntryState, fd: FormData): Promise<EntryState> {
+  const user = await getCurrentUser();
+  if (!user) return { error: "login" };
+
+  const type = oneOf(fd, "type", MEDIA_TYPES) ?? "MOVIE";
+  const personal = {
+    ...personalFields(fd, type),
+    visibility: parseVisibility(fd.get("visibility"), DEFAULT_VISIBILITY),
+    activityAt: new Date(), // naujas irasas = veikla (sekimo srautui)
+  } satisfies PersonalFields;
+  const tags = parseTags(str(fd, "tags"));
+  const source = str(fd, "source");
+
+  let id: string;
+  if (source === "tmdb" || source === "igdb") {
+    const sourceId = int(fd, "sourceId", 1, 2_000_000_000);
+    if (!sourceId) return { error: "source" };
+    const existing = await db.mediaItem.findFirst({
+      where: { userId: user.id, type, ...(source === "tmdb" ? { tmdbId: sourceId } : { igdbId: sourceId }) },
+      select: { id: true },
+    });
+    if (existing) return { error: "exists", id: existing.id };
+    try {
+      if (source === "tmdb") {
+        const tmdb = resolveTmdb(user);
+        if (!tmdb.canSearch) return { error: "needKeys" };
+        id = await importFromTmdb({
+          userId: user.id,
+          type,
+          tmdbType: str(fd, "tmdbKind") === "tv" ? "tv" : "movie",
+          tmdbId: sourceId,
+          readToken: tmdb.readToken ?? undefined,
+          allowAdult: user.allowAdult,
+          personal,
+        });
+      } else {
+        const tw = resolveTwitch(user);
+        if (!tw.canSearch || !tw.clientId || !tw.clientSecret) return { error: "needKeys" };
+        id = await importFromIgdb({
+          userId: user.id,
+          igdbId: sourceId,
+          creds: { clientId: tw.clientId, clientSecret: tw.clientSecret },
+          allowAdult: user.allowAdult,
+          personal,
+        });
+      }
+    } catch (e) {
+      if (isUniqueError(e)) return { error: "exists" };
+      const err = sourceError(e);
+      return { error: err === "noSource" ? "source" : err };
+    }
+    await addTags(id, tags);
+  } else {
+    const title = str(fd, "title", 500);
+    if (!title) return { error: "title" };
+    const poster = readPoster(fd);
+    if (poster.bad) return { error: "poster" };
+    const description = str(fd, "description");
+    const locale = toAppLocale(await getLocale());
+    const media = await db.mediaItem.create({
+      data: {
+        ...personal,
+        userId: user.id,
+        type,
+        title,
+        description,
+        translations: { [locale]: { title, ...(description ? { description } : {}) } },
+        year: int(fd, "year", 1800, 2200),
+        durationMin: type === "GAME" ? null : int(fd, "durationMin", 1, 100_000),
+        posterUrl: poster.url,
+        localPoster: poster.upload,
+        source: "MANUAL",
+      },
+    });
+    id = media.id;
+    if (poster.upload) {
+      await db.mediaItem.update({ where: { id }, data: { posterUrl: localPosterPath(id) } });
+    }
+    await addTags(id, tags);
+  }
+
+  return go(`/media/${id}`);
 }
 
 // ----------------------------------------------------------------------
 // Redagavimas (tik savo iraso)
 // ----------------------------------------------------------------------
-export async function updateMedia(fd: FormData) {
-  const user = await ensureUser();
+export async function updateEntryAction(_prev: EntryState, fd: FormData): Promise<EntryState> {
+  const user = await getCurrentUser();
+  if (!user) return { error: "login" };
   const id = str(fd, "id");
-  if (!id) throw new Error("Truksta id");
-  const existing = await ensureOwned(id, user.id);
+  const existing = id && (await db.mediaItem.findFirst({ where: { id, userId: user.id } }));
+  if (!existing) return { error: "notFound" };
 
-  const newType = (str(fd, "type") as MediaType) || undefined;
-  let newStatus = (str(fd, "status") as MediaStatus) || undefined;
-  // PLAYING leidziama tik playable tipams (pvz. jei pakeitus tipa i MOVIE liko
-  // pasenusi PLAYING reiksme select'e).
-  if (newStatus === "PLAYING" && !isPlayableType(newType ?? existing.type)) {
-    newStatus = "WATCHED";
-  }
+  // Šaltinio įrašo rūšis keičiama tik savo pusėje: IGDB lieka žaidimu, TMDB juo netampa.
+  let type = oneOf(fd, "type", MEDIA_TYPES) ?? existing.type;
+  if ((existing.igdbId && type !== "GAME") || (existing.tmdbId && type === "GAME")) type = existing.type;
+
+  const locale = await getLocale();
+  const translations = readTranslations(fd);
+  const title = baseText(translations, locale, "title");
+  if (!title) return { error: "title" };
+  const poster = readPoster(fd, existing);
+  if (poster.bad) return { error: "poster" };
+
+  const personal = personalFields(fd, type);
   // Perejimas i WATCHED ar PLAYING per redagavimo forma (ne mygtuka) = veikla,
   // kad ir sitas kelias issoktu i sekimo srauto virsu (suderinta su markWatched).
-  const becameActive =
-    (newStatus === "WATCHED" || newStatus === "PLAYING") && existing.status !== newStatus;
+  const becameActive = personal.status !== "WATCHLIST" && existing.status !== personal.status;
 
+  try {
+    await db.mediaItem.update({
+      where: { id: existing.id },
+      data: {
+        ...personal,
+        type,
+        title,
+        description: baseText(translations, locale, "description"),
+        translations: translations as Prisma.InputJsonValue,
+        originalTitle: str(fd, "originalTitle", 500),
+        year: int(fd, "year", 1800, 2200),
+        // Žaidimo trukmė formoje nerodoma - nekeičiam.
+        durationMin: type === "GAME" ? undefined : int(fd, "durationMin", 1, 100_000),
+        visibility: parseVisibility(fd.get("visibility"), existing.visibility),
+        posterUrl: poster.upload ? localPosterPath(existing.id) : poster.url,
+        // Įkeltas paveikslėlis: naujas -> įrašom; liko savo -> neliečiam; kitas adresas -> trinam.
+        localPoster:
+          poster.upload ?? (poster.url?.startsWith("/api/media/") ? undefined : null),
+        ...(becameActive ? { activityAt: new Date() } : {}),
+      },
+    });
+  } catch (e) {
+    if (isUniqueError(e)) return { error: "exists" };
+    throw e;
+  }
+
+  await db.tagOnMedia.deleteMany({ where: { mediaId: existing.id } });
+  await addTags(existing.id, parseTags(str(fd, "tags")));
+  return go(`/media/${existing.id}`);
+}
+
+// Matomumo keitimas tiesiai iš įrašo puslapio („Keisti“).
+export async function setVisibilityAction(fd: FormData) {
+  const user = await ensureUser();
+  const media = await ensureOwned(str(fd, "id"), user.id);
   await db.mediaItem.update({
-    where: { id },
-    data: {
-      type: newType,
-      title: str(fd, "title") || undefined,
-      originalTitle: str(fd, "originalTitle"),
-      year: int(fd, "year"),
-      description: str(fd, "description"),
-      posterUrl: str(fd, "posterUrl"),
-      rating: int(fd, "rating"),
-      opinion: str(fd, "opinion"),
-      status: newStatus,
-      visibility: (str(fd, "visibility") as Visibility) || undefined,
-      ...watchFieldsUpdate(fd, newType),
-      ...gameFields(fd, newType),
-      ...(becameActive ? { activityAt: new Date() } : {}),
-    },
+    where: { id: media.id },
+    data: { visibility: parseVisibility(fd.get("visibility"), media.visibility) },
   });
-
-  await syncTagsFromString(id, str(fd, "tags"));
   revalidatePath("/", "layout");
-  redirect(`/media/${id}`);
 }
 
 // ----------------------------------------------------------------------
@@ -202,118 +340,78 @@ export async function updateMedia(fd: FormData) {
 // ----------------------------------------------------------------------
 export async function deleteMedia(fd: FormData) {
   const user = await ensureUser();
-  const id = str(fd, "id");
-  if (!id) throw new Error("Truksta id");
-  await ensureOwned(id, user.id);
-  await db.mediaItem.delete({ where: { id } });
-  revalidatePath("/", "layout");
-  redirect("/");
+  const media = await ensureOwned(str(fd, "id"), user.id);
+  await db.mediaItem.delete({ where: { id: media.id } });
+  await go("/");
 }
 
-// ----------------------------------------------------------------------
-// TMDB importas (write-through cache) - i SAVO dienorasti
-// ----------------------------------------------------------------------
+// Greitas pridejimas is asmens filmografijos: i „Noriu žiūrėti“, nes zmogus tik ka
+// atrado kurini, o ne ji paziurejo.
 export async function importTmdbAction(fd: FormData) {
   const user = await ensureUser();
-  const type = str(fd, "type") as MediaType;
-  const tmdbType = str(fd, "tmdbType") as TmdbMediaType;
-  const tmdbId = int(fd, "tmdbId");
-  if (!type || !tmdbType || !tmdbId) throw new Error("Truksta duomenu");
+  const type = oneOf(fd, "type", MEDIA_TYPES);
+  const tmdbId = int(fd, "tmdbId", 1, 2_000_000_000);
+  if (!type || type === "GAME" || !tmdbId) throw new Error("Truksta duomenu");
 
   const tmdb = resolveTmdb(user);
-  if (!tmdb.canSearch) throw new Error("Reikia įvesti savo TMDB raktus profilyje");
+  if (!tmdb.canSearch) return go("/nustatymai?skirtukas=integracijos");
   const id = await importFromTmdb({
     userId: user.id,
     type,
-    tmdbType,
+    tmdbType: str(fd, "tmdbType") === "tv" ? "tv" : "movie",
     tmdbId,
     readToken: tmdb.readToken ?? undefined,
     allowAdult: user.allowAdult,
+    personal: { status: "WATCHLIST", watchCount: 0, visibility: DEFAULT_VISIBILITY },
   });
-  revalidatePath("/", "layout");
-  redirect(`/media/${id}`);
+  await go(`/media/${id}`);
 }
 
 // ----------------------------------------------------------------------
-// IGDB importas (zaidimai) - i SAVO dienorasti
+// Atnaujinimas iš šaltinio
 // ----------------------------------------------------------------------
-export async function importIgdbAction(fd: FormData) {
+// Vienas įrašas. Asmeninė informacija (įvertinimas, mintys, datos) neliečiama.
+export async function refreshMediaAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
   const user = await ensureUser();
-  const igdbId = int(fd, "igdbId");
-  if (!igdbId) throw new Error("Truksta duomenu");
-
-  const twitch = resolveTwitch(user);
-  if (!twitch.canSearch || !twitch.clientId || !twitch.clientSecret) {
-    throw new Error("Reikia įvesti savo Twitch/IGDB raktus profilyje");
+  const media = await ensureOwned(str(fd, "id"), user.id);
+  try {
+    await refreshFromSource(media, user);
+  } catch (e) {
+    return { error: sourceError(e) };
   }
-  const id = await importFromIgdb({
-    userId: user.id,
-    igdbId,
-    creds: { clientId: twitch.clientId, clientSecret: twitch.clientSecret },
-    allowAdult: user.allowAdult,
-  });
   revalidatePath("/", "layout");
-  redirect(`/media/${id}`);
+  return { ok: true };
 }
 
-// Atnaujinti VISUS savo saltiniu (TMDB/IGDB) irasus - uzpildo visas 3 kalbas.
-// Skirta senai (vienakalbei) bibliotekai "pakelti" i daugiakalbe. Sugede irasai
-// praleidziami (pvz. adult be leidimo), batchas nenutraukiamas.
-export async function refreshAllMediaAction() {
+// Masinis atnaujinimas vyksta po vieną įrašą (nustatymuose rodoma eiga), todėl
+// didelė biblioteka neužstringa vienoje ilgoje užklausoje.
+export async function refreshOneAction(id: string): Promise<boolean> {
   const user = await ensureUser();
-  const items = await db.mediaItem.findMany({
-    where: {
-      userId: user.id,
-      OR: [{ tmdbId: { not: null } }, { igdbId: { not: null } }],
-    },
-    select: { id: true, type: true, tmdbId: true, igdbId: true },
-  });
-
-  const tmdb = resolveTmdb(user);
-  const twitch = resolveTwitch(user);
-
-  for (const m of items) {
-    try {
-      if (m.igdbId) {
-        if (twitch.canSearch && twitch.clientId && twitch.clientSecret) {
-          await importFromIgdb({
-            userId: user.id,
-            igdbId: m.igdbId,
-            creds: { clientId: twitch.clientId, clientSecret: twitch.clientSecret },
-            allowAdult: user.allowAdult,
-          });
-        }
-      } else if (m.tmdbId && tmdb.canSearch) {
-        const tmdbType: TmdbMediaType =
-          m.type === "SERIES" || m.type === "ANIME" ? "tv" : "movie";
-        await importFromTmdb({
-          userId: user.id,
-          type: m.type,
-          tmdbType,
-          tmdbId: m.tmdbId,
-          readToken: tmdb.readToken ?? undefined,
-          allowAdult: user.allowAdult,
-        });
-      }
-    } catch {
-      // Praleisti sugedusi irasa, testi toliau.
-    }
+  const media = await ensureOwned(id, user.id);
+  try {
+    await refreshFromSource(media, user);
+    return true;
+  } catch (e) {
+    sourceError(e);
+    return false;
   }
-
-  revalidatePath("/", "layout");
-  redirect("/profilis");
 }
 
-// Pazymeti kaip paziureta (tik savo iraso)
+export async function refreshDoneAction() {
+  await ensureUser();
+  revalidatePath("/", "layout");
+}
+
+// ----------------------------------------------------------------------
+// Būsenos mygtukai
+// ----------------------------------------------------------------------
 export async function markWatchedAction(fd: FormData) {
   const user = await ensureUser();
-  const id = str(fd, "id");
-  if (!id) throw new Error("Truksta id");
-  const media = await ensureOwned(id, user.id);
+  const media = await ensureOwned(str(fd, "id"), user.id);
 
   const now = new Date();
   await db.mediaItem.update({
-    where: { id },
+    where: { id: media.id },
     data: {
       status: "WATCHED",
       // Uzbaigimu skaicius NIEKADA nemazeja (kad pakartojimo ciklas
@@ -330,28 +428,20 @@ export async function markWatchedAction(fd: FormData) {
       activityAt: now, // pazymejo ziureta = veikla (issoka i sekimo srauto virsu)
     },
   });
-  await db.watchLog.create({ data: { mediaId: id, watchedAt: now } });
-  revalidatePath("/", "layout");
-  redirect(`/media/${id}`);
+  await db.watchLog.create({ data: { mediaId: media.id, watchedAt: now } });
+  await go(`/media/${media.id}`);
 }
 
-// Pradeti "dabar zaisti/ziureti" - tik savo iraso ir tik playable tipo (GAME/
-// SERIES/ANIME). Padaro irasa PLAYING ir pakelia activityAt (matoma draugams +
-// tavo "Dabar zaidziu" juostoje).
+// Pradeti "dabar zaisti/ziureti": iraso busena PLAYING, activityAt pakeliamas (matoma
+// draugams, jei leidzia matomumas, ir savo sone „Dabar žaidžiu ir žiūriu“).
 export async function startPlayingAction(fd: FormData) {
   const user = await ensureUser();
-  const id = str(fd, "id");
-  if (!id) throw new Error("Truksta id");
-  const media = await ensureOwned(id, user.id);
-  if (!isPlayableType(media.type)) {
-    throw new Error("Sio tipo negalima zymeti 'dabar zaidziu/ziuriu'");
-  }
+  const media = await ensureOwned(str(fd, "id"), user.id);
   await db.mediaItem.update({
-    where: { id },
+    where: { id: media.id },
     data: { status: "PLAYING", activityAt: new Date() },
   });
-  revalidatePath("/", "layout");
-  redirect(`/media/${id}`);
+  await go(`/media/${media.id}`);
 }
 
 // Parsiusti/atnaujinti asmens filmografija (bendras cache) - reikia prisijungti
@@ -360,99 +450,45 @@ export async function cachePersonAction(fd: FormData) {
   const id = str(fd, "id");
   if (!id) throw new Error("Truksta id");
   const tmdb = resolveTmdb(user);
-  if (!tmdb.canSearch) throw new Error("Reikia įvesti savo TMDB raktus profilyje");
-  const locale = await getLocale();
-  await cachePersonWorks(id, tmdb.readToken ?? undefined, tmdbLang(locale));
-  revalidatePath("/", "layout");
-  redirect(`/asmuo/${id}`);
+  if (!tmdb.canSearch) return go("/nustatymai?skirtukas=integracijos");
+  await cachePersonWorks(id, tmdb.readToken ?? undefined, tmdbLang(await getLocale()));
+  await go(`/asmuo/${id}`);
 }
 
 // ----------------------------------------------------------------------
-// FAZE C: savo API raktu issaugojimas (profilis)
+// Nustatymai
 // ----------------------------------------------------------------------
-// Tusti laukai NEkeiciami (palieka esamus). Naudoti "Isvalyti" mygtuka istrynimui.
+// Savo raktas vienai paslaugai. Tušti laukai NEkeičiami. DB saugoma užšifruota.
 export async function saveApiKeysAction(fd: FormData) {
   const user = await ensureUser();
   const data: Prisma.UserUpdateInput = {};
-  const fields = [
-    "tmdbReadToken",
-    "tmdbApiKey",
-    "twitchClientId",
-    "twitchClientSecret",
-  ] as const;
-  for (const f of fields) {
-    const v = str(fd, f);
-    // Raktai DB saugomi uzsifruoti (secret-box); skaitant issifruoja getCurrentUser.
-    if (v !== null) (data as Record<string, string>)[f] = encryptSecret(v);
+  for (const f of ["tmdbReadToken", "twitchClientId", "twitchClientSecret"] as const) {
+    const v = str(fd, f, 2000);
+    if (v !== null) data[f] = encryptSecret(v);
   }
   if (Object.keys(data).length > 0) {
     await db.user.update({ where: { id: user.id }, data });
   }
-  revalidatePath("/profilis");
-  redirect("/profilis");
+  await go("/nustatymai?skirtukas=integracijos");
 }
 
-export async function clearApiKeysAction() {
+export async function clearApiKeysAction(fd: FormData) {
   const user = await ensureUser();
+  const service = str(fd, "service");
+  if (service !== "tmdb" && service !== "igdb") throw new Error("Bloga paslauga");
   await db.user.update({
     where: { id: user.id },
-    data: {
-      tmdbReadToken: null,
-      tmdbApiKey: null,
-      twitchClientId: null,
-      twitchClientSecret: null,
-    },
+    data:
+      service === "tmdb"
+        ? { tmdbReadToken: null, tmdbApiKey: null }
+        : { twitchClientId: null, twitchClientSecret: null },
   });
-  revalidatePath("/profilis");
-  redirect("/profilis");
+  await go("/nustatymai?skirtukas=integracijos");
 }
 
-// Suaugusiuju turinio nustatymo issaugojimas (checkbox: yra -> leista).
-export async function saveAdultPrefAction(fd: FormData) {
+// Suaugusiuju turinio jungiklis: įsigalioja iškart, be atskiro „Išsaugoti“.
+export async function setAdultPrefAction(allow: boolean) {
   const user = await ensureUser();
-  const allow = fd.get("allowAdult") !== null;
-  await db.user.update({ where: { id: user.id }, data: { allowAdult: allow } });
+  await db.user.update({ where: { id: user.id }, data: { allowAdult: allow === true } });
   revalidatePath("/", "layout");
-  redirect("/profilis");
-}
-
-// Atnaujinti is saltinio - tik savo iraso. Zaidimai -> IGDB, kita -> TMDB.
-// Atnaujinus TMDB irasa - uzpildomos VISOS 3 kalbos (senus vokiskus irasus
-// tai "pakelia" i daugiakalbius).
-export async function refreshMediaAction(fd: FormData) {
-  const user = await ensureUser();
-  const id = str(fd, "id");
-  if (!id) throw new Error("Truksta id");
-  const media = await ensureOwned(id, user.id);
-
-  if (media.igdbId) {
-    const twitch = resolveTwitch(user);
-    if (!twitch.canSearch || !twitch.clientId || !twitch.clientSecret) {
-      throw new Error("Reikia įvesti savo Twitch/IGDB raktus profilyje");
-    }
-    await importFromIgdb({
-      userId: user.id,
-      igdbId: media.igdbId,
-      creds: { clientId: twitch.clientId, clientSecret: twitch.clientSecret },
-      allowAdult: user.allowAdult,
-    });
-    revalidatePath("/", "layout");
-    redirect(`/media/${id}`);
-  }
-
-  if (!media.tmdbId) throw new Error("Nera saltinio (rankinis irasas)");
-  const tmdb = resolveTmdb(user);
-  if (!tmdb.canSearch) throw new Error("Reikia įvesti savo TMDB raktus profilyje");
-  const tmdbType: TmdbMediaType =
-    media.type === "SERIES" || media.type === "ANIME" ? "tv" : "movie";
-  await importFromTmdb({
-    userId: user.id,
-    type: media.type,
-    tmdbType,
-    tmdbId: media.tmdbId,
-    readToken: tmdb.readToken ?? undefined,
-    allowAdult: user.allowAdult,
-  });
-  revalidatePath("/", "layout");
-  redirect(`/media/${id}`);
 }

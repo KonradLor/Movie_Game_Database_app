@@ -26,6 +26,9 @@ enum Visibility {
   PUBLIC // "Draugams": savininkas ir patvirtinti draugai (lankytojai nemato)
   UNLISTED // Senas "Tik su nuoroda": veikia kaip PRIVATE, formoje nesiulomas
   PRIVATE // "Tik man": tik savininkas
+  // "Visiems": bet kas, net neprisijunges lankytojas. ATSKIRA nauja reiksme, o ne
+  // pakeista PUBLIC prasme: esami PUBLIC irasai buvo pazadeti tik draugams.
+  EVERYONE
 }
 
 enum MediaStatus {
@@ -160,6 +163,7 @@ model MediaItem {
   // Saltinis / kesavimas
   source      DataSource  @default(MANUAL)
   tmdbId      Int?
+  tmdbKind    String? // "movie" | "tv": kuriam TMDB katalogui priklauso tmdbId (ANIME ir DOCUMENTARY buna abu)
   igdbId      Int?
   cachedAt    DateTime? // kada paskutini karta atnaujinta is saltinio
 

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { NextIntlClientProvider } from "next-intl";
-import { getMessages, setRequestLocale } from "next-intl/server";
+import { getMessages, getTranslations, setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { routing } from "@/i18n/routing";
 import { toTheme, THEME_COOKIE } from "@/lib/theme";
@@ -10,10 +10,10 @@ import MobileGate from "@/components/MobileGate";
 import Footer from "@/components/Footer";
 import "../globals.css";
 
-export const metadata: Metadata = {
-  title: "Medijų dienoraštis",
-  description: "Asmeninė filmų, serialų, anime, dokumentikos ir žaidimų bazė",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations("app");
+  return { title: t("title"), description: t("description") };
+}
 
 export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }));
@@ -40,7 +40,9 @@ export default async function LocaleLayout({
       <body>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <TopBar />
-          {children}
+          <div id="turinys" tabIndex={-1} className="flex-1 pt-8 outline-none">
+            {children}
+          </div>
           <Footer />
           <MobileGate />
         </NextIntlClientProvider>

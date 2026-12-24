@@ -3,6 +3,8 @@
 
 import type { MediaType, Visibility, MediaStatus, Prisma } from "@prisma/client";
 import { db } from "./db";
+import { APP_LOCALES, type MediaTranslations } from "./locale";
+import { DEFAULT_VISIBILITY, apiVisibility } from "./visibility";
 
 export interface MediaInput {
   type?: MediaType;
@@ -55,12 +57,24 @@ export async function createMediaFromData(input: MediaInput, userId: string): Pr
       watchCount: input.watchCount ?? 1,
       firstWatched: toDate(input.firstWatched) ?? null,
       lastWatched: toDate(input.lastWatched) ?? null,
-      visibility: input.visibility || "PUBLIC",
+      visibility: apiVisibility(input.visibility) ?? DEFAULT_VISIBILITY,
       source: "MANUAL",
     },
   });
   await syncTags(media.id, input.tags);
   return media.id;
+}
+
+// Puslapis pirmiau rodo kalbos versiją (translations), o API keičia vieną bendrą tekstą,
+// todėl pakeistas laukas iš versijų išimamas - kitaip pakeitimo nesimatytų.
+export function dropTranslated(tr: unknown, fields: ("title" | "description")[]): MediaTranslations {
+  const out: MediaTranslations = {};
+  for (const l of APP_LOCALES) {
+    const text = { ...((tr ?? {}) as MediaTranslations)[l] };
+    for (const f of fields) delete text[f];
+    if (Object.keys(text).length) out[l] = text;
+  }
+  return out;
 }
 
 export async function updateMediaFromData(id: string, input: MediaInput): Promise<void> {
@@ -78,12 +92,17 @@ export async function updateMediaFromData(id: string, input: MediaInput): Promis
     watchCount: input.watchCount,
     firstWatched: toDate(input.firstWatched),
     lastWatched: toDate(input.lastWatched),
-    visibility: input.visibility,
+    visibility: apiVisibility(input.visibility),
   };
   // Pasalinam undefined, kad neperrasytume nepateiktu lauku
   Object.keys(data).forEach(
     (k) => (data as Record<string, unknown>)[k] === undefined && delete (data as Record<string, unknown>)[k]
   );
+  const changed = (["title", "description"] as const).filter((f) => input[f] !== undefined);
+  if (changed.length) {
+    const cur = await db.mediaItem.findUnique({ where: { id }, select: { translations: true } });
+    data.translations = dropTranslated(cur?.translations, changed) as Prisma.InputJsonValue;
+  }
   await db.mediaItem.update({ where: { id }, data });
   if (input.tags) await syncTags(id, input.tags);
 }

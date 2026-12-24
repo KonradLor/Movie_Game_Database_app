@@ -122,6 +122,27 @@ FAZIU BUSENA
 -------------------------------------------------------------------------
 DARBU ZURNALAS (naujausias virsuje)
 -------------------------------------------------------------------------
+2026-12-24
+  - SASAJA v2 pagal vartotojo sasajos laboratorini darba LD4 (FR-01..FR-13,
+    NFR-01..NFR-07). Commitinta atskiroje sakoje, i serveri DAR NEIDIEGTA.
+    * Matomumas: nauja reiksme EVERYONE ("Visiems"); PUBLIC = "Draugams"
+      (numatyta), PRIVATE = "Tik man", UNLISTED veikia kaip PRIVATE. Visos
+      patikros vienoje vietoje: src/lib/visibility.ts.
+    * Pridejimas / redagavimas: viena 3 zingsniu forma su perziura
+      (src/components/entry/*), tekstai 3 kalbomis, plakato ikelimas
+      (/api/media/[id]/poster), paieska rasant, iki issaugojimo DB nekeiciama.
+    * Pradzia lankytojui ir savininkui, draugu veikla, rekomendacijos,
+      nustatymai /nustatymai (buves /profilis), admin atsiliepimai, 5 temos.
+    * TMDB katalogas saugomas (MediaItem.tmdbKind), kad ANIME ir DOCUMENTARY
+      atnaujinimas nepaimtu kito kurinio.
+    * Seni komponentai istrinti: MediaCard, MediaForm, TmdbSearch, IgdbSearch,
+      CategoryNav, FollowingFeed, NowPlaying, OnThisDay, ThemeSwitcher,
+      ConfirmSubmitButton.
+    * Testai: npm test (tests/: matomumas, vertimai, temu kontrastas).
+  - KITAS ZINGSNIS: 1) sujungti saka su main; 2) serverio DB pritaikyti su psql
+    prisma/migrations/20261224190000_visibility_everyone/migration.sql (tik
+    prideda, sena versija su ja veikia); 3) tik tada diegti nauja koda.
+
 2026-07-04
   - BAIGTA: IGDB (zaidimai) integracija. Twitch raktai (private/Twitch_ID.txt)
     idetii i .env (bendri serverio raktai vartotojams 1-20). Naujas src/lib/igdb.ts

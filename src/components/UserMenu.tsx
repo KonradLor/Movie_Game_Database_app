@@ -1,47 +1,30 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { signOutAction } from "@/lib/auth-actions";
-import ThemeSwitcher from "@/components/ThemeSwitcher";
-import type { Theme } from "@/lib/theme";
+import Icon from "./Icon";
+import { useDismiss } from "./useDismiss";
 
-// Vartotojo meniu (dropdown) - antriniai/paskyros veiksmai, iskelti is juostos:
-// profilis, tema (greitas perjungimas), atsiliepimai, admin, atsijungimas.
+// Paskyros meniu: tik vietos ir atsijungimas. Tema keičiama vienoje vietoje -
+// nustatymuose (FR-12, LD4 P-12).
 export default function UserMenu({
   name,
+  friendCode,
   isAdmin,
-  theme,
+  newFeedback,
 }: {
   name: string;
+  friendCode: number | null;
   isAdmin: boolean;
-  theme: Theme;
+  newFeedback: number;
 }) {
   const t = useTranslations();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-
-  // Uzdarymas paspaudus salia / ESC (document listener, nes header backdrop-filter
-  // sulauzytu fixed-inset fono pozicionavima).
-  useEffect(() => {
-    if (!open) return;
-    function onDown(e: PointerEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  const itemCls =
-    "flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-white/80 transition hover:bg-white/10 hover:text-white";
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(ref, open, close);
 
   return (
     <div className="relative" ref={ref}>
@@ -49,45 +32,46 @@ export default function UserMenu({
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex items-center gap-1.5 text-sm text-white/70 transition hover:text-white"
+        aria-label={`${t("nav.account")}: ${name}`}
+        className="btn btn-ghost gap-1.5 px-2"
       >
-        <span className="max-w-[9rem] truncate">{name}</span>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="h-3 w-3">
-          <path d="M6 9l6 6 6-6" />
-        </svg>
+        <span className="grid h-7 w-7 place-items-center rounded-full border border-line bg-surface-2">
+          <Icon name="user" className="!h-4 !w-4" />
+        </span>
+        {newFeedback > 0 && (
+          <span className="count">
+            {newFeedback}
+            <span className="sr-only"> {t("nav.newFeedback")}</span>
+          </span>
+        )}
+        <Icon name="down" className="!h-3.5 !w-3.5" />
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-56 rounded-xl border border-white/10 bg-[var(--color-surface)] p-2 shadow-xl">
-            <Link href="/profilis" className={itemCls} onClick={() => setOpen(false)}>
-              {t("profile.title")}
+        <div className="menu w-64">
+          <div className="border-b border-line px-3 pb-3 pt-2">
+            <p className="truncate text-sm font-semibold">{name}</p>
+            {friendCode !== null && (
+              <p className="t-caption text-fg-3">{t("settings.friendCode")} #{friendCode}</p>
+            )}
+          </div>
+          <div className="py-1.5">
+            <Link href="/nustatymai" className="menu-item" onClick={close}>
+              <Icon name="gear" /> {t("settings.title")}
             </Link>
-
-            {/* Temos greitas perjungimas */}
-            <div className="px-3 py-2">
-              <p className="mb-1.5 text-xs text-white/55">{t("theme.label")}</p>
-              <ThemeSwitcher initial={theme} variant="compact" />
-            </div>
-
-            <Link href="/atsiliepimai" className={itemCls} onClick={() => setOpen(false)}>
-              {t("nav.feedback")}
+            <Link href="/atsiliepimai" className="menu-item" onClick={close}>
+              <Icon name="message" /> {t("nav.feedback")}
             </Link>
-
             {isAdmin && (
-              <Link
-                href="/admin"
-                className={`${itemCls} text-[var(--color-accent)] hover:text-[var(--color-accent)]`}
-                onClick={() => setOpen(false)}
-              >
-                Admin
+              <Link href="/admin" className="menu-item" onClick={close}>
+                <Icon name="shield" /> {t("feedbackAdmin.crumb")}
+                {newFeedback > 0 && <span className="count ml-auto" aria-hidden="true">{newFeedback}</span>}
               </Link>
             )}
-
-            <div className="my-1.5 h-px bg-white/10" />
-
-          <form action={signOutAction}>
-            <button type="submit" className={itemCls}>
-              {t("nav.logout")}
+          </div>
+          <form action={signOutAction} className="border-t border-line pt-1.5">
+            <button type="submit" className="menu-item">
+              <Icon name="logout" /> {t("nav.logout")}
             </button>
           </form>
         </div>

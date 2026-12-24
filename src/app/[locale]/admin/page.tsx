@@ -1,159 +1,102 @@
-import { getTranslations } from "next-intl/server";
+import type { Metadata } from "next";
+import { getFormatter, getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/current-user";
-import { Link } from "@/i18n/navigation";
+import { pageTitleKey } from "@/lib/meta";
+import AdminNav from "@/components/AdminNav";
+import PageHead from "@/components/PageHead";
 
-// Admin apžvalga: visų vartotojų sąrašas + bendra statistika (priežiūrai).
-// Tik adminui (Konradui). Kiekvienas vartotojas savo dienorastį tvarko atskirai.
+export async function generateMetadata(): Promise<Metadata> {
+  return pageTitleKey((await getCurrentUser())?.isAdmin ? "feedbackAdmin.crumb" : "notFound.title");
+}
+
+// Admin apžvalga: vartotojai ir bendri skaičiai. „Tik man“ įrašų pavadinimai čia nerodomi:
+// pažadas „matysi tik tu“ galioja ir administratoriui (NFR-07).
 export default async function AdminPage() {
   const me = await getCurrentUser();
   if (!me?.isAdmin) notFound();
+  const t = await getTranslations("adminOverview");
+  const tt = await getTranslations("type");
+  const format = await getFormatter();
 
-  const t = await getTranslations();
-
-  // Vartotojai + jų įrašų kiekis
-  const users = await db.user.findMany({
-    orderBy: { userNumber: "asc" },
-    include: { _count: { select: { mediaItems: true } } },
-  });
-
-  // Peržiūrėtų skaičius pagal vartotoją
-  const watchedByUser = await db.mediaItem.groupBy({
-    by: ["userId"],
-    where: { status: "WATCHED" },
-    _count: { _all: true },
-  });
-  const watchedMap = new Map(watchedByUser.map((w) => [w.userId, w._count._all]));
-
-  // Bendri skaičiai
-  const totalUsers = users.length;
-  const totalItems = await db.mediaItem.count();
-  const totalWatched = await db.mediaItem.count({ where: { status: "WATCHED" } });
-
-  // Atsiliepimų skaičiai (nuoroda į /admin/atsiliepimai): naujų ir visų
-  const [feedbackNew, feedbackCount] = await Promise.all([
-    db.feedback.count({ where: { status: "NEW" } }),
-    db.feedback.count(),
+  const [users, watchedByUser, totalItems, recent] = await Promise.all([
+    db.user.findMany({
+      orderBy: { userNumber: "asc" },
+      select: { id: true, userNumber: true, name: true, email: true, isAdmin: true, createdAt: true, _count: { select: { mediaItems: true } } },
+    }),
+    db.mediaItem.groupBy({ by: ["userId"], where: { status: "WATCHED" }, _count: { _all: true } }),
+    db.mediaItem.count(),
+    db.mediaItem.findMany({
+      where: { visibility: { in: ["EVERYONE", "PUBLIC"] } },
+      orderBy: { createdAt: "desc" },
+      take: 12,
+      select: { id: true, title: true, year: true, type: true, user: { select: { name: true, userNumber: true } } },
+    }),
   ]);
-
-  // Naujausi įrašai (visų vartotojų) - priežiūrai
-  const recent = await db.mediaItem.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 12,
-    include: { user: { select: { name: true, email: true, userNumber: true } } },
-  });
+  const watched = new Map(watchedByUser.map((w) => [w.userId, w._count._all]));
+  const totalWatched = [...watched.values()].reduce((a, b) => a + b, 0);
+  const th = "pb-3 pr-4 font-medium";
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
-      <h1 className="text-gradient mb-2 text-3xl font-extrabold tracking-tight">
-        Admin apžvalga
-      </h1>
-      <p className="mb-8 text-sm text-white/55">
-        Visų vartotojų suvestinė (tik administratoriui). Kiekvienas vartotojas mato
-        ir tvarko tik savo dienoraštį.
-      </p>
-
-      {/* Atsiliepimai (LD4 E-8): anksčiau matomi tik viešos formos apačioje */}
-      <Link
-        href="/admin/atsiliepimai"
-        className="glass mb-8 flex items-center justify-between p-5 transition hover:bg-white/10"
-      >
-        <span className="font-semibold">Atsiliepimai</span>
-        <span className="text-sm text-white/70">
-          {feedbackNew > 0 && (
-            <span className="mr-2 rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-xs font-bold text-[var(--color-on-accent)]">
-              naujų: {feedbackNew}
-            </span>
-          )}
-          {feedbackCount} →
-        </span>
-      </Link>
-
-      {/* Bendri skaičiai */}
-      <div className="mb-8 grid grid-cols-3 gap-4">
-        <div className="glass p-6">
-          <p className="text-sm text-white/55">Vartotojų</p>
-          <p className="mt-1 text-4xl font-bold">{totalUsers}</p>
-        </div>
-        <div className="glass p-6">
-          <p className="text-sm text-white/55">Iš viso įrašų</p>
-          <p className="mt-1 text-4xl font-bold">{totalItems}</p>
-        </div>
-        <div className="glass p-6">
-          <p className="text-sm text-white/55">Peržiūrėta</p>
-          <p className="mt-1 text-4xl font-bold">{totalWatched}</p>
-        </div>
-      </div>
-
-      {/* Vartotojų lentelė */}
-      <section className="glass mb-8 overflow-x-auto p-6">
-        <h2 className="mb-4 text-sm font-semibold text-white/70">Vartotojai</h2>
+    <main className="container-v2">
+      <PageHead title={t("title")} lead={t("lead")}>
+        <AdminNav current="overview" />
+      </PageHead>
+      <dl className="mb-6 grid gap-6 md:grid-cols-3">
+        {[
+          [t("users"), users.length],
+          [t("items"), totalItems],
+          [t("watched"), totalWatched],
+        ].map(([k, v]) => (
+          <div key={k} className="surface p-5">
+            <dt className="t-small text-fg-2">{k}</dt>
+            <dd className="t-h1 mt-1">{format.number(v as number)}</dd>
+          </div>
+        ))}
+      </dl>
+      <section className="surface mb-6 overflow-x-auto p-5">
+        <h2 className="t-h3 mb-4">{t("users")}</h2>
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-left text-xs text-white/55">
-              <th className="pb-2 pr-4">#</th>
-              <th className="pb-2 pr-4">Vartotojas</th>
-              <th className="pb-2 pr-4">Rolė</th>
-              <th className="pb-2 pr-4 text-right">Įrašų</th>
-              <th className="pb-2 pr-4 text-right">Peržiūrėta</th>
-              <th className="pb-2 text-right">Prisijungė</th>
+            <tr className="text-left text-[13px] text-fg-3">
+              <th scope="col" className={th}>#</th>
+              <th scope="col" className={th}>{t("user")}</th>
+              <th scope="col" className={th}>{t("role")}</th>
+              <th scope="col" className={`${th} text-right`}>{t("items")}</th>
+              <th scope="col" className={`${th} text-right`}>{t("watched")}</th>
+              <th scope="col" className="pb-3 text-right font-medium">{t("joined")}</th>
             </tr>
           </thead>
           <tbody>
             {users.map((u) => (
-              <tr key={u.id} className="border-t border-white/5">
-                <td className="py-2 pr-4 text-white/55">{u.userNumber}</td>
-                <td className="py-2 pr-4">
-                  <span className="text-white/90">{u.name || u.email || u.sub}</span>
-                  {u.email && u.name && (
-                    <span className="block text-xs text-white/55">{u.email}</span>
-                  )}
+              <tr key={u.id} className="border-t border-line">
+                <td className="py-3 pr-4 text-fg-3">{u.userNumber}</td>
+                <td className="py-3 pr-4">
+                  <span className="font-medium">{u.name || u.email || "—"}</span>
+                  {u.email && u.name && <span className="block text-[13px] text-fg-3">{u.email}</span>}
                 </td>
-                <td className="py-2 pr-4">
-                  {u.isAdmin ? (
-                    <span className="rounded-full bg-[var(--color-accent)]/20 px-2 py-0.5 text-xs text-[var(--color-accent)]">
-                      admin
-                    </span>
-                  ) : (
-                    <span className="text-white/55">vartotojas</span>
-                  )}
-                </td>
-                <td className="py-2 pr-4 text-right tabular-nums">{u._count.mediaItems}</td>
-                <td className="py-2 pr-4 text-right tabular-nums">
-                  {watchedMap.get(u.id) ?? 0}
-                </td>
-                <td className="py-2 text-right text-xs text-white/55">
-                  {u.createdAt.toISOString().slice(0, 10)}
-                </td>
+                <td className="py-3 pr-4">{u.isAdmin ? <span className="badge">{t("roleAdmin")}</span> : <span className="text-fg-2">{t("roleUser")}</span>}</td>
+                <td className="py-3 pr-4 text-right tabular-nums">{format.number(u._count.mediaItems)}</td>
+                <td className="py-3 pr-4 text-right tabular-nums">{format.number(watched.get(u.id) ?? 0)}</td>
+                <td className="whitespace-nowrap py-3 text-right text-fg-2">{format.dateTime(u.createdAt, { dateStyle: "medium" })}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </section>
-
-      {/* Naujausi visų vartotojų įrašai */}
       {recent.length > 0 && (
-        <section className="glass p-6">
-          <h2 className="mb-4 text-sm font-semibold text-white/70">
-            Naujausi įrašai (visų vartotojų)
-          </h2>
-          <div className="space-y-2">
+        <section className="surface p-5">
+          <h2 className="t-h3">{t("recent")}</h2>
+          <p className="t-small mb-2 mt-1 text-fg-3">{t("recentHint")}</p>
+          <ul className="divide-y divide-line text-sm">
             {recent.map((m) => (
-              <div
-                key={m.id}
-                className="flex items-center justify-between gap-3 border-t border-white/5 py-2 text-sm first:border-0"
-              >
-                <span className="min-w-0 truncate text-white/90">
-                  {m.title}{" "}
-                  {m.year && <span className="text-white/55">({m.year})</span>}
-                </span>
-                <span className="shrink-0 text-xs text-white/55">
-                  #{m.user.userNumber} {m.user.name || m.user.email} · {t(`type.${m.type}`)}
-                </span>
-              </div>
+              <li key={m.id} className="flex items-center justify-between gap-3 py-2.5">
+                <span className="min-w-0 truncate">{m.title} {m.year && <span className="text-fg-3">({m.year})</span>}</span>
+                <span className="shrink-0 text-fg-3">#{m.user.userNumber} {m.user.name} · {tt(m.type)}</span>
+              </li>
             ))}
-          </div>
+          </ul>
         </section>
       )}
     </main>

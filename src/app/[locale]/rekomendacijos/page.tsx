@@ -1,23 +1,45 @@
-import { getTranslations } from "next-intl/server";
-import { notFound } from "next/navigation";
+import type { Metadata } from "next";
+import { getFormatter, getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/current-user";
-import { dismissRecommendationAction } from "@/lib/social-actions";
+import { sameWork } from "@/lib/activity";
+import { friendLabel, getFriendUserIds } from "@/lib/friends";
+import { pageTitleKey } from "@/lib/meta";
+import { addRecommendationAction, dismissRecommendationAction } from "@/lib/social-actions";
+import { publicPoster } from "@/lib/poster";
+import { canViewItem } from "@/lib/visibility";
+import PageHead, { EmptyState } from "@/components/PageHead";
+import Poster from "@/components/Poster";
+import SignInNeeded from "@/components/SignInNeeded";
+
+export const generateMetadata = (): Promise<Metadata> => pageTitleKey("rec.title");
 
 export default async function RecommendationsPage() {
   const user = await getCurrentUser();
-  if (!user) notFound();
+  if (!user) return <SignInNeeded />;
   const t = await getTranslations();
+  const format = await getFormatter();
 
-  const recs = await db.recommendation.findMany({
-    where: { toId: user.id },
-    include: { from: true, media: { select: { id: true, visibility: true } } },
-    orderBy: { createdAt: "desc" },
-  });
+  const [recs, friendIds, mine] = await Promise.all([
+    db.recommendation.findMany({
+      where: { toId: user.id },
+      include: {
+        from: { select: { name: true, userNumber: true } },
+        media: { select: { id: true, userId: true, visibility: true, tmdbId: true, igdbId: true, title: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    getFriendUserIds(user.id),
+    db.mediaItem.findMany({
+      where: { userId: user.id },
+      select: { id: true, type: true, title: true, tmdbId: true, igdbId: true },
+    }),
+  ]);
+  const friends = new Set(friendIds);
 
-  // Pazymim perskaitytomis (badge nav juostoje isvalomas kitam apsilankymui).
-  // recs jau atmintyje - "nauja" zymos parodomos dar sioje perziuroje.
+  // Pazymim perskaitytomis (skaicius meniu juostoje isnyks kitame puslapyje).
+  // recs jau atmintyje - "nauja" zymos dar rodomos sioje perziuroje.
   if (recs.some((r) => r.readAt === null)) {
     await db.recommendation.updateMany({
       where: { toId: user.id, readAt: null },
@@ -25,70 +47,47 @@ export default async function RecommendationsPage() {
     });
   }
 
-  const fromLabel = (u: { name: string | null; userNumber: number }) =>
-    u.name || `#${u.userNumber}`;
-
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-gradient text-2xl font-bold">{t("rec.title")}</h1>
-        <Link href="/" className="text-sm text-white/60 hover:text-white">
-          ← {t("friends.back")}
-        </Link>
-      </div>
-      <p className="mb-6 text-sm text-white/55">{t("rec.inboxHint")}</p>
-
+    <main className="container-v2">
+      <PageHead title={t("rec.title")} lead={t("rec.inboxHint")} />
       {recs.length === 0 ? (
-        <section className="glass flex min-h-[30vh] items-center justify-center p-10 text-center">
-          <p className="text-white/55">{t("rec.empty")}</p>
-        </section>
+        <EmptyState title={t("rec.empty")} text={t("rec.emptyText")}>
+          <Link href="/draugai" className="btn btn-primary">{t("friends.title")}</Link>
+        </EmptyState>
       ) : (
-        <ul className="space-y-3">
+        <ul className="grid gap-6 lg:grid-cols-2">
           {recs.map((r) => {
-            const linkable = r.media && r.media.visibility === "PUBLIC";
+            // Nuoroda ir šaltinio id - tik jei įrašą vis dar leidžiama matyti (NFR-07).
+            const media = r.media && canViewItem(r.media, user.id, friends.has(r.media.userId)) ? r.media : null;
+            const owned = mine.find(
+              (m) =>
+                m.type === r.mediaType && sameWork(m, media ?? { title: r.mediaTitle })
+            );
             return (
-              <li key={r.id} className="glass flex gap-4 p-4">
-                <div className="h-24 w-16 shrink-0 overflow-hidden rounded-lg bg-white/5">
-                  {r.mediaPoster && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={r.mediaPoster} alt={r.mediaTitle} className="h-full w-full object-cover" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-white/10 px-2 py-0.5 text-[11px] text-white/60">
-                      {t(`type.${r.mediaType}`)}
-                    </span>
-                    <span className="font-medium">{r.mediaTitle}</span>
-                    {r.readAt === null && (
-                      <span className="rounded-full bg-[var(--color-accent)]/25 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-accent)]">
-                        {t("rec.new")}
-                      </span>
-                    )}
+              <li key={r.id} className="surface flex gap-4 p-4">
+                <Poster url={media ? r.mediaPoster : publicPoster(r.mediaPoster)} title={r.mediaTitle} className="w-24 shrink-0 self-start" decorative />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="t-h3 min-w-0 break-words">{r.mediaTitle}</h2>
+                    {r.readAt === null && <span className="badge shrink-0">{t("rec.new")}</span>}
                   </div>
-                  <p className="mt-0.5 text-xs text-white/55">
-                    {t("rec.from")} <span className="text-white/70">{fromLabel(r.from)}</span>
-                    <span className="text-white/55"> · {r.createdAt.toISOString().slice(0, 10)}</span>
+                  <p className="t-small text-fg-3">
+                    {t(`type.${r.mediaType}`)} · {t("rec.fromWhen", { name: friendLabel(r.from), ago: format.relativeTime(r.createdAt) })}
                   </p>
-                  {r.message && (
-                    <p className="mt-2 rounded-lg bg-white/5 p-2.5 text-sm italic text-white/80">
-                      “{r.message}”
-                    </p>
-                  )}
-                  <div className="mt-2 flex items-center gap-3">
-                    {linkable && (
-                      <Link
-                        href={`/media/${r.media!.id}`}
-                        className="rounded-lg bg-white/10 px-3 py-1 text-xs text-white/80 transition hover:bg-white/20"
-                      >
-                        {t("rec.viewDetails")}
-                      </Link>
+                  {r.message && <p className="mt-2 break-words text-fg-2">{t("follow.quoted", { title: r.message })}</p>}
+                  <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
+                    {owned ? (
+                      <Link href={`/media/${owned.id}`} className="btn btn-secondary btn-sm">{t("rec.inDiary")}</Link>
+                    ) : (
+                      <form action={addRecommendationAction}>
+                        <input type="hidden" name="id" value={r.id} />
+                        <button type="submit" className="btn btn-primary btn-sm">{t(r.mediaType === "GAME" ? "rec.toPlaylist" : "rec.toWatchlist")}</button>
+                      </form>
                     )}
+                    {media && <Link href={`/media/${media.id}`} className="btn btn-secondary btn-sm">{t("rec.viewDetails")}</Link>}
                     <form action={dismissRecommendationAction}>
                       <input type="hidden" name="id" value={r.id} />
-                      <button className="rounded-lg bg-white/5 px-3 py-1 text-xs text-white/55 transition hover:bg-red-500/20 hover:text-red-300">
-                        {t("rec.dismiss")}
-                      </button>
+                      <button type="submit" className="btn btn-ghost btn-sm">{t("rec.dismiss")}</button>
                     </form>
                   </div>
                 </div>

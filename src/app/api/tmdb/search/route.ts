@@ -30,6 +30,10 @@ export async function GET(req: NextRequest) {
       lang,
       includeAdult: user.allowAdult,
     });
+    // Pasirinktos kategorijos rezultatai pirmi, bet kiti lieka: zmogus gali nezinoti,
+    // kad kurinys TMDB uzrasytas kaip filmas, o ne serialas.
+    const kind = req.nextUrl.searchParams.get("kind");
+    if (kind) results.sort((a, b) => Number(b.media_type === kind) - Number(a.media_type === kind));
     const mapped = results.map((r) => ({
       tmdbId: r.id,
       tmdbType: r.media_type as "movie" | "tv",

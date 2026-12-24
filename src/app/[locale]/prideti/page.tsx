@@ -1,24 +1,24 @@
+import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
-import { notFound } from "next/navigation";
-import { Link } from "@/i18n/navigation";
 import { getCurrentUser } from "@/lib/current-user";
-import MediaForm from "@/components/MediaForm";
+import { pageTitleKey } from "@/lib/meta";
+import EntryForm from "@/components/entry/EntryForm";
+import PageHead from "@/components/PageHead";
+import SignInNeeded from "@/components/SignInNeeded";
+
+export const generateMetadata = (): Promise<Metadata> => pageTitleKey("form.addTitle");
 
 export default async function AddPage() {
-  if (!(await getCurrentUser())) notFound();
+  if (!(await getCurrentUser())) return <SignInNeeded />;
   const t = await getTranslations();
-
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-bold">{t("form.addTitle")}</h1>
-        <Link href="/" className="text-sm text-white/60 hover:text-white">
-          ← {t("actions.back")}
-        </Link>
-      </div>
-
-      {/* Kategorija pirmiausia: pagal ja rodoma tinkama paieska + laukai */}
-      <MediaForm showSearch />
+    <main className="container-v2">
+      <PageHead
+        title={t("form.addTitle")}
+        lead={t("form.addLead")}
+        crumbs={[{ label: t("home.title"), href: "/" }, { label: t("form.addTitle") }]}
+      />
+      <EntryForm />
     </main>
   );
 }

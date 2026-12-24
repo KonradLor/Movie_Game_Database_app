@@ -1,75 +1,66 @@
-import { getTranslations, getLocale } from "next-intl/server";
-import { notFound } from "next/navigation";
+import type { Metadata } from "next";
+import { getFormatter, getLocale, getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/current-user";
-import { getFollowingFeed } from "@/lib/friends";
+import { verbKey } from "@/lib/activity";
+import { friendLabel, getFriendsFeed } from "@/lib/friends";
 import { pickText } from "@/lib/locale";
-import { verbKey } from "@/components/FollowingFeed";
+import { pageTitleKey } from "@/lib/meta";
+import PageHead, { EmptyState } from "@/components/PageHead";
+import Poster from "@/components/Poster";
+import SignInNeeded from "@/components/SignInNeeded";
 
-export default async function FollowingActivityPage() {
+export const generateMetadata = (): Promise<Metadata> => pageTitleKey("nav.activity");
+
+export default async function ActivityPage({ searchParams }: { searchParams: Promise<{ rodyti?: string }> }) {
   const user = await getCurrentUser();
-  if (!user) notFound();
-  const t = await getTranslations("follow");
+  if (!user) return <SignInNeeded />;
+  const t = await getTranslations();
   const locale = await getLocale();
+  const format = await getFormatter();
+  const followedOnly = (await searchParams).rodyti === "sekami";
 
   const prevSeen = user.followFeedSeenAt;
   // seenAt fiksuojam PRIES skaityma: veikla, atsiradusi skaitymo metu, nebus
   // "prarasta" (kitas badge ja dar suskaiciuos, nes activityAt > seenAt).
   const seenAt = new Date();
-  const items = await getFollowingFeed(user.id, 40);
-
-  // Pazymim, kad srautas perziuretas (badge isvalomas kitam apsilankymui).
-  // items jau atmintyje - "nauja" zymos rodomos pagal prevSeen dar sioje perziuroje.
-  await db.user.update({
-    where: { id: user.id },
-    data: { followFeedSeenAt: seenAt },
-  });
+  const items = await getFriendsFeed(user.id, { take: 40, followedOnly });
+  await db.user.update({ where: { id: user.id }, data: { followFeedSeenAt: seenAt } });
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-gradient text-2xl font-bold">{t("feedTitle")}</h1>
-        <Link href="/draugai" className="text-sm text-white/60 hover:text-white">
-          ← {t("navLabel")}
-        </Link>
-      </div>
+    <main className="container-v2">
+      <PageHead title={t("nav.activity")} lead={t("follow.lead")}>
+        <nav className="seg" aria-label={t("follow.filter")}>
+          <Link href="/sekimas" aria-current={!followedOnly ? "true" : undefined} className={`seg-item ${!followedOnly ? "on" : ""}`}>{t("follow.allFriends")}</Link>
+          <Link href="/sekimas?rodyti=sekami" aria-current={followedOnly ? "true" : undefined} className={`seg-item ${followedOnly ? "on" : ""}`}>{t("follow.followedOnly")}</Link>
+        </nav>
+      </PageHead>
 
       {items.length === 0 ? (
-        <section className="glass flex min-h-[30vh] items-center justify-center p-10 text-center">
-          <p className="text-white/55">{t("empty")}</p>
-        </section>
+        <EmptyState title={t("follow.empty")} text={t(followedOnly ? "follow.emptyFollowed" : "follow.homeEmpty")}>
+          <Link href="/draugai" className="btn btn-primary">{t("friends.title")}</Link>
+        </EmptyState>
       ) : (
-        <ul className="space-y-2">
+        <ul className="surface max-w-[792px] divide-y divide-line px-5">
           {items.map((i) => {
             const { title } = pickText(i, locale);
-            const isNew = prevSeen ? Boolean(i.activityAt && i.activityAt > prevSeen) : true;
+            const isNew = !prevSeen || (i.activityAt !== null && i.activityAt > prevSeen);
             return (
-              <li key={i.id} className="glass flex items-center gap-3 p-3">
-                <div className="h-14 w-10 shrink-0 overflow-hidden rounded bg-white/5">
-                  {i.posterUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={i.posterUrl} alt={title} className="h-full w-full object-cover" />
-                  )}
-                </div>
+              <li key={i.id} className="flex items-center gap-4 py-4">
+                <Poster url={i.posterUrl} title={title} className="w-12 shrink-0 !rounded" decorative />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm">
-                    <span className="font-medium">{i.user.name || `#${i.user.userNumber}`}</span>{" "}
-                    <span className="text-white/55">{t(verbKey(i.type, i.status))}</span>{" "}
-                    <Link href={`/media/${i.id}`} className="text-[var(--color-accent)] hover:underline">
-                      {title}
-                    </Link>
-                    {isNew && (
-                      <span className="ml-2 rounded-full bg-[var(--color-accent)]/25 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-accent)]">
-                        {t("new")}
-                      </span>
-                    )}
+                  <p>
+                    <span className="font-semibold">{friendLabel(i.user)}</span>{" "}
+                    <span className="text-fg-2">{t(`follow.${verbKey(i.type, i.status, i.rating)}`)}</span>{" "}
+                    <Link href={`/media/${i.id}`} className="font-medium hover:underline">{t("follow.quoted", { title })}</Link>
+                    {i.status === "WATCHED" && i.rating && <span className="whitespace-nowrap font-semibold text-star"> ★ {i.rating}</span>}
                   </p>
-                  <p className="mt-0.5 text-[11px] text-white/55">
-                    {i.type === "GAME" ? "🎮" : "🎬"}{" "}
-                    {(i.activityAt ?? i.createdAt).toISOString().slice(0, 10)}
+                  <p className="t-small text-fg-3">
+                    {t(`type.${i.type}`)} · {format.relativeTime(i.activityAt ?? i.createdAt)}
                   </p>
                 </div>
+                {isNew && <span className="badge">{t("follow.new")}</span>}
               </li>
             );
           })}

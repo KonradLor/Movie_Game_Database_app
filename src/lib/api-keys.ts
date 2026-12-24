@@ -55,7 +55,9 @@ function resolve(
 export function resolveTmdb(user: Pick<CurrentUser, "userNumber" | "tmdbReadToken" | "tmdbApiKey">): TmdbResolved {
   const r = resolve(
     user.userNumber,
-    { a: user.tmdbReadToken, b: user.tmdbApiKey },
+    // „Savas raktas“ = v4 Read Token: tik ji naudoja tmdb.ts. Vien v3 raktas anksciau
+    // buvo laikomas savu, nors uzklausos tyliai ejo su bendru serverio raktu.
+    { a: user.tmdbReadToken, b: user.tmdbReadToken ? user.tmdbApiKey : null },
     { a: process.env.TMDB_READ_TOKEN || null, b: process.env.TMDB_API_KEY || null }
   );
   return { readToken: r.a, apiKey: r.b, canSearch: r.canSearch, usingOwn: r.usingOwn, source: r.source };

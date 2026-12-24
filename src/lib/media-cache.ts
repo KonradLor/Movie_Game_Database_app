@@ -6,8 +6,10 @@
 // (en/de/lt) ir issaugo i MediaItem.translations. Baziniai title/description = EN.
 // Suaugusiuju turinys: jei adult ir vartotojui neleista - importas atmetamas.
 
-import type { MediaType, Prisma } from "@prisma/client";
+import type { MediaItem, MediaType, Prisma } from "@prisma/client";
 import { db } from "./db";
+import type { CurrentUser } from "./current-user";
+import { resolveTmdb, resolveTwitch } from "./api-keys";
 import {
   getDetails,
   posterUrl,
@@ -44,7 +46,15 @@ export interface ImportInput {
   readToken?: string;
   // Ar vartotojui leista suaugusiuju turinys (numatytai NE).
   allowAdult?: boolean;
+  // Asmeniniai laukai NAUJAM irasui (busena, ivertinimas, matomumas...). Irasomi tuo
+  // paciu create, kad „Tik man“ irasas ne akimirkai nebutu matomas draugams.
+  personal?: PersonalFields;
 }
+
+export type PersonalFields = Omit<
+  Partial<Prisma.MediaItemUncheckedCreateInput>,
+  "id" | "userId" | "type" | "title" | "tmdbId" | "igdbId" | "source"
+>;
 
 // Parsiusti is TMDB (3 kalbomis) ir issaugoti (sukurti arba atnaujinti metaduomenis).
 export async function importFromTmdb(input: ImportInput): Promise<string> {
@@ -96,11 +106,14 @@ export async function importFromTmdb(input: ImportInput): Promise<string> {
       durationMin,
       description,
       posterUrl: poster,
+      localPoster: null,
       translations: translations as Prisma.InputJsonValue,
       source: "TMDB",
+      tmdbKind: input.tmdbType,
       cachedAt: new Date(),
     },
     create: {
+      ...input.personal,
       userId: input.userId,
       type: input.type,
       title,
@@ -112,6 +125,7 @@ export async function importFromTmdb(input: ImportInput): Promise<string> {
       translations: translations as Prisma.InputJsonValue,
       source: "TMDB",
       tmdbId: input.tmdbId,
+      tmdbKind: input.tmdbType,
       cachedAt: new Date(),
       activityAt: new Date(), // pridejimas = veikla (NE atnaujinant - zr. update)
     },
@@ -132,6 +146,7 @@ export interface ImportGameInput {
   igdbId: number;
   creds: IgdbCreds;
   allowAdult?: boolean;
+  personal?: PersonalFields;
 }
 
 export async function importFromIgdb(input: ImportGameInput): Promise<string> {
@@ -161,11 +176,13 @@ export async function importFromIgdb(input: ImportGameInput): Promise<string> {
       year,
       description,
       posterUrl: poster,
+      localPoster: null,
       translations: translations as Prisma.InputJsonValue,
       source: "IGDB",
       cachedAt: new Date(),
     },
     create: {
+      ...input.personal,
       userId: input.userId,
       type: "GAME",
       title,
@@ -184,6 +201,65 @@ export async function importFromIgdb(input: ImportGameInput): Promise<string> {
   await syncGameCredits(media.id, game);
 
   return media.id;
+}
+
+// ----------------------------------------------------------------------
+// Atnaujinimas is saltinio (viena vieta mygtukui, masiniam atnaujinimui ir API)
+// ----------------------------------------------------------------------
+
+export const NEED_KEYS = "needKeys";
+export const NO_SOURCE = "noSource";
+
+type RefreshableItem = Pick<
+  MediaItem,
+  "type" | "title" | "originalTitle" | "year" | "tmdbId" | "tmdbKind" | "igdbId"
+>;
+
+// ANIME ir DOCUMENTARY buna ir filmai, ir serialai, o tas pats tmdbId movie ir tv
+// kataloguose reiskia SKIRTINGUS kurinius. Senuose irasuose katalogas neissaugotas,
+// todel ji atpazistam pagal originalu pavadinima; neatpazinus geriau nieko nekeisti,
+// nei perrasyti irasa svetimo kurinio duomenimis.
+async function resolveKind(item: RefreshableItem, token?: string): Promise<TmdbMediaType> {
+  if (item.tmdbKind === "movie" || item.tmdbKind === "tv") return item.tmdbKind;
+  if (item.type === "MOVIE") return "movie";
+  if (item.type === "SERIES") return "tv";
+  const order: TmdbMediaType[] = item.type === "ANIME" ? ["tv", "movie"] : ["movie", "tv"];
+  for (const kind of order) {
+    const d = await getDetails(kind, item.tmdbId!, { token }).catch(() => null);
+    if (!d) continue;
+    const original = d.original_title || d.original_name;
+    if (
+      (item.originalTitle && original === item.originalTitle) ||
+      (extractTitle(d) === item.title && extractYear(d) === item.year)
+    )
+      return kind;
+  }
+  throw new Error(NO_SOURCE);
+}
+
+export async function refreshFromSource(item: RefreshableItem, user: CurrentUser): Promise<string> {
+  if (item.igdbId) {
+    const tw = resolveTwitch(user);
+    if (!tw.canSearch || !tw.clientId || !tw.clientSecret) throw new Error(NEED_KEYS);
+    return importFromIgdb({
+      userId: user.id,
+      igdbId: item.igdbId,
+      creds: { clientId: tw.clientId, clientSecret: tw.clientSecret },
+      allowAdult: user.allowAdult,
+    });
+  }
+  if (!item.tmdbId) throw new Error(NO_SOURCE);
+  const tmdb = resolveTmdb(user);
+  if (!tmdb.canSearch) throw new Error(NEED_KEYS);
+  const token = tmdb.readToken ?? undefined;
+  return importFromTmdb({
+    userId: user.id,
+    type: item.type,
+    tmdbType: await resolveKind(item, token),
+    tmdbId: item.tmdbId,
+    readToken: token,
+    allowAdult: user.allowAdult,
+  });
 }
 
 async function syncTags(mediaId: string, genreNames: string[]) {

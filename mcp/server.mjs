@@ -88,7 +88,10 @@ server.tool(
     rating: z.number().min(1).max(5).optional(),
     opinion: z.string().optional(),
     watchCount: z.number().optional(),
-    visibility: z.enum(["PUBLIC", "UNLISTED", "PRIVATE"]).optional(),
+    visibility: z
+      .enum(["EVERYONE", "PUBLIC", "PRIVATE"])
+      .optional()
+      .describe("EVERYONE = visiems, PUBLIC = tik draugams (numatyta), PRIVATE = tik man"),
     tags: z.array(z.string()).optional(),
   },
   async (fields) => result(await api(`/api/admin/media`, "POST", fields))
@@ -108,7 +111,10 @@ server.tool(
     rating: z.number().min(1).max(5).nullable().optional(),
     opinion: z.string().nullable().optional(),
     watchCount: z.number().optional(),
-    visibility: z.enum(["PUBLIC", "UNLISTED", "PRIVATE"]).optional(),
+    visibility: z
+      .enum(["EVERYONE", "PUBLIC", "PRIVATE"])
+      .optional()
+      .describe("EVERYONE = visiems, PUBLIC = tik draugams (numatyta), PRIVATE = tik man"),
     tags: z.array(z.string()).optional(),
   },
   async ({ id, ...fields }) =>

@@ -2,8 +2,8 @@
 
 A personal, self-hosted web portal to catalogue the movies, series, anime,
 documentaries and games you have watched and played — when, how many times,
-and what you thought of them. Built as a modern, dark **bento / glassmorphism**
-gallery with poster tiles, categories, search, statistics and privacy controls.
+and what you thought of them. A poster gallery with live search, friends,
+statistics and per-entry privacy, in five colour themes.
 
 > ⚠️ **Proprietary software.** This project is **not** open source. Usage,
 > copying, deployment or modification requires the prior written consent of the
@@ -18,17 +18,21 @@ gallery with poster tiles, categories, search, statistics and privacy controls.
   with a **local write-through cache** — once fetched, data is stored in your own
   database and the portal works autonomously, independent of those APIs.
 - ✍️ **Full editing** through the portal: title, year, duration, description,
-  rating, personal opinion, dates, watch count, tags — or fully manual entries.
+  rating, personal opinion, dates, watch count, tags — or fully manual entries
+  with your own uploaded poster. Titles and descriptions in three languages.
 - 👤 **People & companies**: open an actor / director / studio, click
   *"More information"* to fetch and cache their full filmography.
-- 🔒 **Three privacy levels** (public / unlisted / private). Public visitors see
-  only public items; the admin (via SSO) sees everything and can edit.
+- 🔒 **Three privacy levels**, chosen per entry: **Everyone** (`EVERYONE`, also
+  signed-out visitors), **Friends** (`PUBLIC`, the default) and **Only me**
+  (`PRIVATE`). The old `UNLISTED` value behaves like `PRIVATE`. All checks live in
+  `src/lib/visibility.ts`.
+- 👥 **Friends**: add by code, follow, see their activity, send recommendations.
 - 🔑 **Authentication** via **Authentik OIDC** (single sign-on; Google login flows
   through Authentik). Admin determined by e-mail allowlist.
 - 📊 **Statistics**: totals, hours watched, distribution by category and rating.
 - 📝 **Watchlist** ("want to watch") with one-click "mark as watched".
 - 🎲 **Random picker**, **"On this day"**, and **JSON / CSV export** of your data.
-- 🌐 **i18n ready**: Lithuanian now, structured to add German / English later.
+- 🌐 **Three languages**: English (default), Lithuanian and German.
 - 🖥️ **Desktop-first**: phones show a polite "open on a computer" notice.
 
 ## Tech stack
@@ -60,6 +64,9 @@ npm run db:seed
 
 # 5. Run the dev server
 npm run dev                 # http://localhost:3000
+
+# 6. Run the tests (visibility rules, translations, theme contrast)
+npm test
 ```
 
 For local development without SSO, set `DEV_ADMIN=true` in `.env`. This admin
@@ -85,6 +92,10 @@ Designed to run as a Docker service behind an existing Caddy reverse proxy
 (automatic HTTPS) on a subdomain, with its own isolated PostgreSQL container.
 See `docker-compose.yml` and `Dockerfile`.
 
+The production database has no Prisma migration history, so `prisma migrate deploy`
+does not work there. Apply each new `prisma/migrations/*/migration.sql` directly with
+`psql` **before** deploying the code that needs it.
+
 ## Attribution
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
@@ -100,9 +111,8 @@ See [LICENSE](./LICENSE).
 
 **Media Databank** — asmeninis, savame serveryje talpinamas portalas filmams,
 serialams, anime, dokumentikai ir žaidimams, kuriuos žiūrėjai ar žaidei,
-katalogizuoti: kada, kiek kartų ir kaip patiko. Modernus tamsus **bento /
-glass** dizainas su plytelėmis, kategorijomis, paieška, statistika ir privatumo
-valdymu.
+katalogizuoti: kada, kiek kartų ir kaip patiko. Plakatų galerija su paieška,
+draugais, statistika ir kiekvieno įrašo privatumo valdymu.
 
 > ⚠️ **Nuosavybinė programinė įranga.** Tai **ne** atviro kodo projektas.
 > Naudoti, kopijuoti, diegti ar modifikuoti galima tik gavus išankstinį
@@ -117,11 +127,12 @@ valdymu.
   datos, kiek kartų žiūrėta, žymos).
 - **Asmenys ir kompanijos**: aktoriaus/režisieriaus/studijos puslapiai su
   „Daugiau informacijos" (filmografija, kešuojama).
-- **Trijų lygių privatumas** (viešas / tik su nuoroda / privatus).
+- **Trijų lygių privatumas** kiekvienam įrašui: „Visiems“, „Draugams“ (numatyta), „Tik man“.
+- **Draugai**: pridėjimas pagal kodą, sekimas, veikla, rekomendacijos.
 - **Prisijungimas** per **Authentik OIDC** (SSO; Google login eina per Authentik).
 - **Statistika**, **watchlist**, **atsitiktinis parinkėjas**, **„Šią dieną"**,
   **JSON/CSV eksportas**.
-- Paruošta kalboms (dabar LT, vėliau DE/EN).
+- Trys kalbos: EN (numatytoji), LT, DE. Penkios spalvų temos.
 - Skirta kompiuteriui; telefone rodomas mandagus pranešimas.
 
 **Technologijos:** Next.js 15, React 19, TypeScript, Tailwind v4, Prisma 6 +

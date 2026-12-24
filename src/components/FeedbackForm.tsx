@@ -1,118 +1,110 @@
 "use client";
 
 import { useState } from "react";
-import { useTranslations, useLocale } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
+import { Link } from "@/i18n/navigation";
+import Icon, { type IconName } from "./Icon";
 
-const TYPES = ["BUG", "IDEA", "FEATURE", "FEEDBACK", "OTHER"] as const;
+export const FEEDBACK_ICON: Record<string, IconName> = {
+  BUG: "bug",
+  IDEA: "bulb",
+  FEATURE: "star",
+  FEEDBACK: "heart",
+  OTHER: "dots",
+};
+const MAX = 5000;
 
-export default function FeedbackForm() {
+export default function FeedbackForm({ signedIn }: { signedIn: boolean }) {
   const t = useTranslations("feedback");
   const locale = useLocale();
-  const [type, setType] = useState<string>("FEEDBACK");
+  const [type, setType] = useState("BUG");
   const [message, setMessage] = useState("");
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error" | "tooFast">("idle");
+  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error" | "tooFast" | "empty">("idle");
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!message.trim()) return;
+    if (!message.trim()) return setStatus("empty");
+    if (!e.currentTarget.reportValidity()) return;
     setStatus("sending");
     try {
       const res = await fetch("/api/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type, message, name, email, locale }),
+        body: JSON.stringify({ type, message, email, locale }),
       });
-      if (res.status === 429) {
-        setStatus("tooFast");
-        return;
-      }
-      if (!res.ok) {
-        setStatus("error");
-        return;
-      }
-      setStatus("sent");
-      setMessage("");
+      setStatus(res.ok ? "sent" : res.status === 429 ? "tooFast" : "error");
     } catch {
       setStatus("error");
     }
   }
 
-  const inputCls =
-    "w-full rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm text-white focus:border-[var(--color-accent)] focus:outline-none";
-  const labelCls = "block text-sm text-white/70 mb-1";
-
-  if (status === "sent") {
+  if (status === "sent")
     return (
-      <div className="glass p-6 text-center">
-        <p className="text-lg font-medium text-emerald-300">✓ {t("sent")}</p>
-        <button
-          onClick={() => setStatus("idle")}
-          className="mt-4 rounded-full bg-white/10 px-4 py-1.5 text-sm text-white transition hover:bg-white/20"
-        >
-          {t("sendAnother")}
-        </button>
+      <div role="status" className="surface p-8 text-center">
+        <span className="ic mx-auto bg-surface-2 !text-ok"><Icon name="check" /></span>
+        <h2 className="t-h2 mt-4">{t("sent")}</h2>
+        <p className="mt-2 text-fg-2">{email.trim() ? t("sentEmail", { email: email.trim() }) : t("sentText")}</p>
+        <div className="mt-6 flex justify-center gap-2">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              setMessage("");
+              setStatus("idle");
+            }}
+          >
+            {t("sendAnother")}
+          </button>
+          <Link href="/" className="btn btn-primary">{t("toHome")}</Link>
+        </div>
       </div>
     );
-  }
 
+  const error = status === "error" || status === "tooFast" || status === "empty" ? status : null;
   return (
-    <form onSubmit={submit} className="glass space-y-4 p-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label className={labelCls}>{t("type")}</label>
-          <select value={type} onChange={(e) => setType(e.target.value)} className={inputCls}>
-            {TYPES.map((ty) => (
-              <option key={ty} value={ty}>
-                {t(`type_${ty}`)}
-              </option>
-            ))}
-          </select>
+    <form onSubmit={submit} noValidate className="surface grid gap-6 p-6">
+      <fieldset>
+        <legend className="label">{t("type")}</legend>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+          {Object.keys(FEEDBACK_ICON).map((ty) => (
+            <label key={ty} className="type-card relative cursor-pointer">
+              <input type="radio" name="type" value={ty} checked={type === ty} onChange={() => setType(ty)} className="absolute h-px w-px opacity-0" />
+              <Icon name={FEEDBACK_ICON[ty]} /> {t(`type_${ty}`)}
+            </label>
+          ))}
         </div>
-        <div>
-          <label className={labelCls}>
-            {t("name")} <span className="text-white/55">({t("optional")})</span>
-          </label>
-          <input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
-        </div>
-      </div>
-
+      </fieldset>
       <div>
-        <label className={labelCls}>
-          {t("email")} <span className="text-white/55">({t("optional")})</span>
-        </label>
-        <input
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          className={inputCls}
-        />
-      </div>
-
-      <div>
-        <label className={labelCls}>{t("message")}</label>
+        <label className="label" htmlFor="message">{t("message")}</label>
         <textarea
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          rows={5}
+          id="message"
+          rows={6}
           required
-          maxLength={5000}
+          maxLength={MAX}
+          value={message}
+          onChange={(e) => {
+            setMessage(e.target.value);
+            if (error) setStatus("idle");
+          }}
           placeholder={t("messagePlaceholder")}
-          className={inputCls}
+          aria-describedby="message-count"
+          aria-invalid={error === "empty"}
+          className="input"
         />
+        <p id="message-count" className="help text-right tabular-nums">{message.length} / {MAX}</p>
       </div>
-
-      {status === "error" && <p className="text-sm text-red-300">{t("error")}</p>}
-      {status === "tooFast" && <p className="text-sm text-amber-300">{t("tooFast")}</p>}
-
-      <button
-        type="submit"
-        disabled={status === "sending" || !message.trim()}
-        className="rounded-full bg-gradient-to-r from-[var(--color-accent)] to-[var(--color-accent-2)] px-5 py-2 text-sm font-semibold text-[var(--color-on-accent)] transition hover:brightness-110 disabled:opacity-50"
-      >
-        {status === "sending" ? "…" : t("submit")}
-      </button>
+      <div>
+        <label className="label" htmlFor="email">
+          {t("email")} <span className="font-normal text-fg-3">({t("emailOptional")})</span>
+        </label>
+        <input id="email" type="email" autoComplete="email" maxLength={200} value={email} onChange={(e) => setEmail(e.target.value)} className="input" />
+      </div>
+      {error && <p role="alert" className="error">{t(error)}</p>}
+      <div className="flex flex-wrap items-center gap-4">
+        <button type="submit" disabled={status === "sending"} className="btn btn-primary">{t(status === "sending" ? "sending" : "submit")}</button>
+        <span className="t-small text-fg-3">{t(signedIn ? "readerSignedIn" : "reader")}</span>
+      </div>
     </form>
   );
 }

@@ -1,178 +1,306 @@
 @import "tailwindcss";
+/* Šriftai laikomi pačiame projekte (Fontsource): naršyklė nesikreipia į Google. */
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/space-grotesk/wght.css";
 
-/* === Numatytoji tema: violetinis bento / glass / glow === */
+/* ====================================================================== */
+/* STILIAUS ŽETONAI (v2, LD4 E-7). Kontrastą visose temose tikrina        */
+/* tests/contrast.test.ts - pakeitus spalvą paleisk `npm test`.           */
+/* Teksto lygiai tik 4: fg, fg-2, fg-3 ir on-accent.                      */
+/* ====================================================================== */
 @theme {
-  --color-bg: #08080c;
-  --color-surface: #14141c;
-  --color-glass: rgba(255, 255, 255, 0.045);
-  --color-glass-border: rgba(255, 255, 255, 0.08);
-  --color-accent: #7c5cff;
-  --color-accent-2: #ff5ca8;
-  --color-accent-3: #4cc9ff;
-  /* Tekstas ant akcento ir jo gradiento (LD4 P-07, NFR-01): baltas buvo 1,28-2,86:1,
-     šis tamsus visose 5 temose >= 4,5:1 (patikra: kontrastas skaičiuotas WCAG formule). */
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-head: "Space Grotesk Variable", system-ui, sans-serif;
+
+  --color-bg: #0b0b10;
+  --color-surface: #15151d;
+  --color-surface-2: #1e1e29;
+  --color-line: #2c2c3a;
+  --color-accent: #9478ff;
+  --color-accent-2: #ff6fb1;
+
+  --color-fg: #eeeef4;
+  --color-fg-2: #bdbdcc;
+  --color-fg-3: #9a9aae;
   --color-on-accent: #0b0b10;
+
+  --color-danger: #ff6b6b;
+  --color-star: #ffd24d;
+  --color-live: #3ddc84;
+  --color-ok: #2ee6a0;
 }
 
-/* Numatytosios svytejimo (glow) spalvos - temos jas perrasys per [data-theme]. */
-:root {
-  --glow-1: rgba(124, 92, 255, 0.14);
-  --glow-2: rgba(255, 92, 168, 0.1);
-  --glow-3: rgba(76, 201, 255, 0.08);
-  --glow-border: rgba(124, 92, 255, 0.45);
-  --glow-shadow: rgba(124, 92, 255, 0.5);
-}
-
-/* ====================================================================== */
-/* TEMOS (vartotojas pasirenka; issaugoma "theme" slapuke, data-theme ant <html>) */
-/* ====================================================================== */
-
-/* Neon - svytintis neonas (ciano + magenta ant beveik juodo) */
+/* === Temos (slapukas "theme" -> data-theme ant <html>) === */
 [data-theme="neon"] {
-  --color-bg: #04060b;
-  --color-surface: #0b1018;
-  --color-glass: rgba(0, 240, 255, 0.04);
-  --color-glass-border: rgba(0, 240, 255, 0.14);
-  --color-accent: #00f0ff;
-  --color-accent-2: #ff2fd0;
-  --color-accent-3: #9b5cff;
-  --glow-1: rgba(0, 240, 255, 0.18);
-  --glow-2: rgba(255, 47, 208, 0.15);
-  --glow-3: rgba(155, 92, 255, 0.12);
-  --glow-border: rgba(0, 240, 255, 0.6);
-  --glow-shadow: rgba(255, 47, 208, 0.5);
+  --color-bg: #05070c;
+  --color-surface: #0d121b;
+  --color-surface-2: #141b27;
+  --color-line: #22304a;
+  --color-accent: #00e5f5;
+  --color-accent-2: #ff4fd8;
 }
-
-/* Sunset - saulelydis (oranzine -> roze -> auksas) */
 [data-theme="sunset"] {
-  --color-bg: #0d0707;
-  --color-surface: #1a1210;
-  --color-glass: rgba(255, 170, 120, 0.05);
-  --color-glass-border: rgba(255, 150, 100, 0.12);
+  --color-bg: #0e0808;
+  --color-surface: #1a1211;
+  --color-surface-2: #241917;
+  --color-line: #3a2a26;
   --color-accent: #ff8a3d;
-  --color-accent-2: #ff4d6d;
-  --color-accent-3: #ffd166;
-  --glow-1: rgba(255, 138, 61, 0.17);
-  --glow-2: rgba(255, 77, 109, 0.13);
-  --glow-3: rgba(255, 209, 102, 0.1);
-  --glow-border: rgba(255, 138, 61, 0.5);
-  --glow-shadow: rgba(255, 77, 109, 0.5);
+  --color-accent-2: #ff6680;
 }
-
-/* Emerald - smaragdas (zalias / matrix) */
 [data-theme="emerald"] {
-  --color-bg: #040c08;
-  --color-surface: #0c1712;
-  --color-glass: rgba(46, 230, 160, 0.045);
-  --color-glass-border: rgba(46, 230, 160, 0.13);
+  --color-bg: #050d09;
+  --color-surface: #0d1813;
+  --color-surface-2: #13221b;
+  --color-line: #21382c;
   --color-accent: #2ee6a0;
-  --color-accent-2: #7cff6b;
-  --color-accent-3: #34d399;
-  --glow-1: rgba(46, 230, 160, 0.16);
-  --glow-2: rgba(124, 255, 107, 0.1);
-  --glow-3: rgba(52, 211, 153, 0.1);
-  --glow-border: rgba(46, 230, 160, 0.5);
-  --glow-shadow: rgba(46, 230, 160, 0.45);
+  --color-accent-2: #8cff7a;
 }
-
-/* Rose - roze (svelnus glam) */
 [data-theme="rose"] {
-  --color-bg: #0c0709;
-  --color-surface: #191016;
-  --color-glass: rgba(255, 130, 175, 0.05);
-  --color-glass-border: rgba(255, 130, 175, 0.13);
-  --color-accent: #ff6fa5;
-  --color-accent-2: #c77dff;
-  --color-accent-3: #ffb3c8;
-  --glow-1: rgba(255, 111, 165, 0.16);
-  --glow-2: rgba(199, 125, 255, 0.13);
-  --glow-3: rgba(255, 179, 200, 0.1);
-  --glow-border: rgba(255, 111, 165, 0.5);
-  --glow-shadow: rgba(199, 125, 255, 0.45);
+  --color-bg: #0d080a;
+  --color-surface: #1a1117;
+  --color-surface-2: #24171f;
+  --color-line: #3a2632;
+  --color-accent: #ff7aab;
+  --color-accent-2: #c98bff;
 }
 
-html,
-body {
-  background: var(--color-bg);
-  color: #e8e8f0;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+@layer base {
+  html {
+    background: var(--color-bg);
+    color: var(--color-fg);
+    color-scheme: dark;
+    scroll-padding-top: 88px;
+    /* Puslapis nešokteli į šoną, kai slinkties juosta atsiranda ar dingsta. */
+    scrollbar-gutter: stable;
+  }
+  /* Telefone matomas tik MobileGate: po juo nelieka nei slinkties, nei Tab sustojimų. */
+  @media (max-width: 767px) {
+    body > header, body > footer, #turinys { display: none; }
+  }
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 24px;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  button,
+  [role="button"],
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  /* Vienodas fokuso žiedas visiems valdikliams (klaviatūra) */
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  select option,
+  select optgroup {
+    background-color: var(--color-surface-2);
+    color: var(--color-fg);
+  }
+  ::placeholder {
+    color: var(--color-fg-3);
+    opacity: 1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }
 
-/* Native <select> isskleidziamas sarasas: be sito narsykle piesia balta fona,
-   o mes turim balta teksta -> balta ant balto, nesimato. Priverstinai tamsu. */
-select option,
-select optgroup {
-  background-color: #14141c;
-  color: #e8e8f0;
+@layer components {
+  /* --- Tipografija: 2 šriftai, 7 dydžių --- */
+  .t-display { font: 700 40px/48px var(--font-head); letter-spacing: -0.02em; }
+  .t-h1 { font: 700 32px/40px var(--font-head); letter-spacing: -0.01em; }
+  .t-h2 { font: 600 24px/32px var(--font-head); }
+  .t-h3 { font: 600 18px/26px var(--font-head); }
+  .t-small { font-size: 14px; line-height: 20px; }
+  .t-caption { font-size: 13px; line-height: 18px; font-weight: 500; letter-spacing: 0.01em; }
+  .t-over { font-size: 13px; line-height: 18px; font-weight: 500; letter-spacing: 0.03em; text-transform: uppercase; color: var(--color-fg-3); }
+
+  .text-gradient {
+    background: linear-gradient(100deg, var(--color-accent), var(--color-accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* --- Tinklelis: 1200 px konteineris, 12 stulpelių, 24 px tarpas --- */
+  .container-v2 { width: 100%; max-width: 1248px; margin-inline: auto; padding-inline: 24px; }
+  .grid-12 { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 24px; }
+
+  /* --- Paviršiai --- */
+  .surface { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 12px; }
+  .surface-2 { background: var(--color-surface-2); border: 1px solid var(--color-line); border-radius: 12px; }
+  .dashed { border: 1px dashed var(--color-line); border-radius: 12px; }
+
+  /* --- Mygtukai: vienas pagrindinis vienoje vietoje --- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid transparent;
+    font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap;
+    transition: filter 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+  .btn svg { width: 18px; height: 18px; flex: none; }
+  .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.55; }
+  .btn-primary { background: linear-gradient(100deg, var(--color-accent), var(--color-accent-2)); color: var(--color-on-accent); }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.1); }
+  .btn-secondary { background: var(--color-surface-2); border-color: var(--color-line); color: var(--color-fg); }
+  .btn-secondary:hover:not(:disabled) { border-color: var(--color-fg-3); }
+  .btn-ghost { color: var(--color-fg-2); }
+  .btn-ghost:hover:not(:disabled) { color: var(--color-fg); background: var(--color-surface-2); }
+  .btn-danger { border-color: var(--color-danger); color: var(--color-danger); }
+  .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--color-danger) 12%, transparent); }
+  .btn-danger-solid { background: var(--color-danger); color: var(--color-on-accent); }
+  .btn-danger-solid:hover:not(:disabled) { filter: brightness(1.08); }
+  .btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
+  .btn-sm svg { width: 16px; height: 16px; }
+
+  .link { color: var(--color-accent); font-weight: 600; }
+  .link:hover { text-decoration: underline; text-underline-offset: 4px; }
+
+  /* --- Filtrai --- */
+  .chip {
+    display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 16px; border-radius: 999px;
+    font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap;
+    color: var(--color-fg-2); background: var(--color-surface); border: 1px solid var(--color-line);
+    transition: color 0.15s ease, border-color 0.15s ease;
+  }
+  .chip svg { width: 16px; height: 16px; flex: none; }
+  .chip:hover { color: var(--color-fg); border-color: var(--color-fg-3); }
+  .chip-empty { border-style: dashed; color: var(--color-fg-3); background: transparent; }
+  .chip-active, .chip-active:hover {
+    background: linear-gradient(100deg, var(--color-accent), var(--color-accent-2));
+    color: var(--color-on-accent); border-color: transparent; font-weight: 600;
+  }
+
+  /* --- Segmentai (būsena, kalba, atsiliepimų būsenos) --- */
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 12px; background: var(--color-surface-2); border: 1px solid var(--color-line); }
+  .seg-item {
+    display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px; border-radius: 9px;
+    font-size: 14px; line-height: 20px; font-weight: 500; color: var(--color-fg-2); white-space: nowrap;
+  }
+  .seg-item:hover { color: var(--color-fg); }
+  .seg-item.on { background: var(--color-bg); color: var(--color-fg); box-shadow: inset 0 0 0 1px var(--color-line); }
+  .seg-item.on-accent { background: linear-gradient(100deg, var(--color-accent), var(--color-accent-2)); color: var(--color-on-accent); font-weight: 600; }
+  /* paslėptas radio viduje: fokusas rodomas ant etiketės */
+  .seg-item:has(:focus-visible), .vis-option:has(:focus-visible), .type-card:has(:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+  /* --- Navigacija --- */
+  .nav-link {
+    position: relative; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px;
+    border-radius: 8px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--color-fg-2); white-space: nowrap;
+  }
+  /* Vienoje eilutėje turi tilpti ir ilgiausias (vokiškas) meniu su trimis skaičiukais. */
+  @media (min-width: 1280px) { .nav-link { padding: 0 8px; } }
+  .nav-link svg { width: 18px; height: 18px; flex: none; }
+  .nav-link:hover { color: var(--color-fg); }
+  .nav-link[aria-current] { color: var(--color-fg); background: var(--color-surface-2); }
+  .nav-link[aria-current]::after {
+    content: ""; position: absolute; left: 12px; right: 12px; bottom: -2px; height: 2px; border-radius: 2px; background: var(--color-accent);
+  }
+  .count {
+    display: inline-block; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; text-align: center;
+    background: var(--color-accent); color: var(--color-on-accent); font-size: 11px; line-height: 18px; font-weight: 600;
+  }
+  .menu {
+    position: absolute; right: 0; z-index: 50; margin-top: 8px; padding: 6px;
+    background: var(--color-surface-2); border: 1px solid var(--color-line); border-radius: 12px; box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
+  }
+  .menu-item {
+    display: flex; width: 100%; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 8px; text-align: left;
+    font-size: 14px; line-height: 20px; font-weight: 500; color: var(--color-fg);
+  }
+  .menu-item svg { width: 18px; height: 18px; flex: none; color: var(--color-fg-2); }
+  .menu-item:hover { background: var(--color-surface); }
+  .menu-item.danger, .menu-item.danger svg { color: var(--color-danger); }
+
+  /* --- Laukai --- */
+  .label { display: block; margin-bottom: 8px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--color-fg); }
+  .input {
+    width: 100%; min-height: 44px; padding: 0 16px; border-radius: 10px; background: var(--color-surface-2);
+    border: 1px solid var(--color-line); color: var(--color-fg); font-size: 15px; line-height: 20px;
+  }
+  textarea.input { padding-block: 12px; resize: vertical; }
+  .input:focus { outline: none; border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }
+  .help { margin-top: 6px; font-size: 13px; line-height: 18px; color: var(--color-fg-3); }
+  .error { font-size: 14px; line-height: 20px; color: var(--color-danger); }
+
+  /* --- Matomumo ir tipo kortelės --- */
+  .vis-option {
+    display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px; cursor: pointer;
+    background: var(--color-surface-2); border: 1px solid var(--color-line);
+  }
+  .vis-option:hover { border-color: var(--color-fg-3); }
+  .vis-option:has(:checked) { border-color: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent); }
+  .ic { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px; background: var(--color-surface); color: var(--color-accent); }
+  .ic svg { width: 20px; height: 20px; }
+  .radio { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 2px solid var(--color-fg-3); }
+  :checked ~ .radio { border-color: var(--color-accent); background: radial-gradient(circle, var(--color-accent) 0 4px, transparent 5px); }
+  .type-card {
+    display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 14px; border-radius: 10px; cursor: pointer;
+    background: var(--color-surface-2); border: 1px solid var(--color-line); font-size: 14px; line-height: 20px; font-weight: 500;
+  }
+  .type-card svg { width: 18px; height: 18px; flex: none; color: var(--color-fg-2); }
+  .type-card:hover { border-color: var(--color-fg-3); }
+  .type-card:has(:checked) { border-color: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent); }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 10px; border-radius: 999px;
+    font-size: 13px; line-height: 18px; font-weight: 500; color: var(--color-fg);
+    background: var(--color-surface-2); border: 1px solid var(--color-line);
+  }
+  .badge svg { width: 14px; height: 14px; flex: none; color: var(--color-accent); }
+  .badge-sq { border-radius: 6px; }
+
+  /* --- Plytelė --- */
+  .tile {
+    display: flex; flex-direction: column; min-width: 0; padding: 8px; border-radius: 12px;
+    background: var(--color-surface); border: 1px solid var(--color-line); transition: border-color 0.15s ease;
+  }
+  a.tile:hover, .tile:has(a:hover) { border-color: var(--color-accent); }
+  .poster { position: relative; aspect-ratio: 2 / 3; overflow: hidden; border-radius: 8px; background: linear-gradient(160deg, var(--color-surface-2), var(--color-line)); }
+  .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .rating {
+    position: absolute; top: 8px; right: 8px; height: 22px; padding: 0 7px; border-radius: 6px;
+    background: rgb(11 11 16 / 0.85); color: var(--color-star); font-size: 12px; line-height: 22px; font-weight: 600;
+  }
+  .avatar {
+    display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%;
+    background: linear-gradient(135deg, var(--color-accent), var(--color-accent-2)); color: var(--color-on-accent);
+    font-size: 12px; line-height: 1; font-weight: 700;
+  }
+  .avatar-sm { width: 20px; height: 20px; font-size: 10px; }
+  .dot { display: inline-block; width: 8px; height: 8px; flex: none; border-radius: 50%; background: currentColor; }
+
+  /* --- Dialogas ir trumpas pranešimas --- */
+  .dialog {
+    margin: auto; width: min(480px, calc(100vw - 48px)); max-height: calc(100vh - 48px); overflow: auto; padding: 24px;
+    color: var(--color-fg); background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 16px;
+    box-shadow: 0 24px 64px rgb(0 0 0 / 0.6);
+  }
+  .dialog::backdrop { background: rgb(0 0 0 / 0.65); }
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; z-index: 60; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 48px); padding: 12px 16px;
+    background: var(--color-surface-2); border: 1px solid var(--color-line); border-radius: 12px;
+    box-shadow: 0 16px 40px rgb(0 0 0 / 0.5); font-size: 14px; line-height: 20px; font-weight: 500;
+  }
+  .toast svg { width: 18px; height: 18px; flex: none; color: var(--color-ok); }
 }
 
-body {
-  /* Svytintys gradientai fone (glow) - spalvos is temos */
-  background-image:
-    radial-gradient(50rem 50rem at 8% -8%, var(--glow-1), transparent 60%),
-    radial-gradient(45rem 45rem at 100% 0%, var(--glow-2), transparent 55%),
-    radial-gradient(40rem 40rem at 50% 120%, var(--glow-3), transparent 55%);
-  background-attachment: fixed;
-  min-height: 100vh;
-}
-
-/* Glass pavirsius */
-.glass {
-  background: var(--color-glass);
-  border: 1px solid var(--color-glass-border);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-radius: 1rem;
-}
-
-/* Plyteles svytejimas uzvedus - spalvos is temos */
-.card-glow {
-  transition:
-    transform 0.25s ease,
-    box-shadow 0.25s ease,
-    border-color 0.25s ease;
-}
-.card-glow:hover {
-  transform: translateY(-4px);
-  border-color: var(--glow-border);
-  box-shadow:
-    0 0 0 1px var(--glow-border),
-    0 12px 40px -12px var(--glow-shadow);
-}
-
-/* Gradientinis tekstas */
-.text-gradient {
-  background: linear-gradient(
-    100deg,
-    var(--color-accent),
-    var(--color-accent-2)
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-/* Aktyvus filtras */
-.chip-active {
-  background: linear-gradient(
-    100deg,
-    var(--color-accent),
-    var(--color-accent-2)
-  );
-  color: var(--color-on-accent);
-  border-color: transparent;
-}
-
-/* Subtilus scrollbaras */
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--color-line); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-fg-3); }

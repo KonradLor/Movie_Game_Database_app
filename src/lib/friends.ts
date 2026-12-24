@@ -1,7 +1,9 @@
 // Draugystes uzklausos. Draugyste abipuse: bet kuri Friendship eilute su
 // status=ACCEPTED reiskia, kad requester ir addressee yra draugai (nesvarbu kryptis).
 
+import type { MediaStatus } from "@prisma/client";
 import { db } from "./db";
+import { FRIEND_VISIBLE } from "./visibility";
 
 // Priimtu draugu vartotoju id sarasas (be dublikatu - jei del lenktyniu susikure
 // abikrypciai rysiai (A->B ir B->A), draugas nepasikartoja).
@@ -102,18 +104,31 @@ export async function isFollowing(userId: string, targetId: string): Promise<boo
   return Boolean(row);
 }
 
-// Sekamu draugu naujausia VIESA (PUBLIC) veikla: ka ziurejo/zaide (WATCHED), ka
-// nori paziureti/pazaisti (WATCHLIST) IR ka dabar aktyviai zaidzia/ziuri (PLAYING).
-// Rikiuojama pagal activityAt (kad "pazymejo ziureta" ar "pradejo zaisti" irgi
-// issoktu i virsu, ne tik naujai pridetas). Su savininko vardu.
-export async function getFollowingFeed(userId: string, take = 20) {
-  const ids = await getFollowingIds(userId);
+const FEED_STATUSES: MediaStatus[] = ["WATCHED", "WATCHLIST", "PLAYING"];
+
+// Kuriu zmoniu veikla rodoma: visi draugai arba tik sekami. Sekami VISADA susikerta su
+// dabartiniais draugais - like „Follow“ irasas be draugystes nieko neatveria (NFR-07).
+async function feedUserIds(userId: string, followedOnly: boolean): Promise<string[]> {
+  const friends = await getFriendUserIds(userId);
+  if (!followedOnly || friends.length === 0) return friends;
+  const following = new Set(await getFollowingIds(userId));
+  return friends.filter((id) => following.has(id));
+}
+
+// Draugu veikla: ka ziurejo/zaide, ka nori paziureti ir ka dabar zaidzia/ziuri. Rodomi
+// tik draugui matomi irasai („Draugams“ ir „Visiems“). Rikiuojama pagal activityAt (kad
+// "pazymejo ziureta" ar "pradejo zaisti" irgi issoktu i virsu).
+export async function getFriendsFeed(
+  userId: string,
+  { take = 20, followedOnly = false, skipPlaying = false } = {}
+) {
+  const ids = await feedUserIds(userId, followedOnly);
   if (ids.length === 0) return [];
   return db.mediaItem.findMany({
     where: {
       userId: { in: ids },
-      visibility: "PUBLIC",
-      status: { in: ["WATCHED", "WATCHLIST", "PLAYING"] },
+      visibility: { in: FRIEND_VISIBLE },
+      status: { in: skipPlaying ? ["WATCHED", "WATCHLIST"] : FEED_STATUSES },
     },
     orderBy: { activityAt: { sort: "desc", nulls: "last" } },
     take,
@@ -121,41 +136,45 @@ export async function getFollowingFeed(userId: string, take = 20) {
   });
 }
 
-// "Nauja veikla" badge skaicius: kiek sekamu draugu veiklos atsirado nuo paskutinio
-// karto (since = User.followFeedSeenAt). null = niekada ziureta -> visa dabartine.
+// "Nauja veikla" skaicius prie meniu punkto: kiek SEKAMU draugu veiklos atsirado nuo
+// paskutinio karto (since = User.followFeedSeenAt). null = niekada ziureta.
 export async function getNewFollowingActivityCount(
   userId: string,
   since: Date | null
 ): Promise<number> {
-  const ids = await getFollowingIds(userId);
+  const ids = await feedUserIds(userId, true);
   if (ids.length === 0) return 0;
   return db.mediaItem.count({
     where: {
       userId: { in: ids },
-      visibility: "PUBLIC",
-      status: { in: ["WATCHED", "WATCHLIST", "PLAYING"] },
+      visibility: { in: FRIEND_VISIBLE },
+      status: { in: FEED_STATUSES },
       ...(since ? { activityAt: { gt: since } } : {}),
     },
   });
 }
 
-// VISU draugu (ne tik sekamu) viesi (PUBLIC) "dabar zaidziu/ziuriu" (PLAYING)
-// irasai - live juostai draugu puslapyje. Naujausiai pradeti virsuje.
-export async function getFriendsNowPlaying(userId: string) {
+// VISU draugu "dabar zaidziu/ziuriu" (PLAYING) irasai. Naujausiai pradeti virsuje.
+export async function getFriendsNowPlaying(userId: string, take = 20) {
   const ids = await getFriendUserIds(userId);
   if (ids.length === 0) return [];
   return db.mediaItem.findMany({
-    where: { userId: { in: ids }, visibility: "PUBLIC", status: "PLAYING" },
+    where: { userId: { in: ids }, visibility: { in: FRIEND_VISIBLE }, status: "PLAYING" },
     orderBy: { activityAt: { sort: "desc", nulls: "last" } },
+    take,
     include: { user: { select: { name: true, userNumber: true } } },
   });
 }
 
-// Tavo paties "dabar zaidziu/ziuriu" (PLAYING) irasai - juostai pagrindiniame
-// puslapyje su "Baigiau" mygtuku. Naujausiai pradeti virsuje.
+// Tavo paties "dabar zaidziu/ziuriu" (PLAYING) irasai su "Baigiau" mygtuku.
 export async function getMyNowPlaying(userId: string) {
   return db.mediaItem.findMany({
     where: { userId, status: "PLAYING" },
     orderBy: { activityAt: { sort: "desc", nulls: "last" } },
   });
+}
+
+// Vardas draugams: tarp draugu matomas ir draugo kodas.
+export function friendLabel(u: { name: string | null; userNumber: number }): string {
+  return u.name || `#${u.userNumber}`;
 }

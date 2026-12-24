@@ -1,30 +1,17 @@
-import { getTranslations } from "next-intl/server";
+import { getLocale } from "next-intl/server";
 import { redirect } from "@/i18n/navigation";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/current-user";
-import type { Prisma } from "@prisma/client";
+import SignInNeeded from "@/components/SignInNeeded";
 
-export default async function RandomPage({
-  params,
-}: {
-  params: Promise<{ locale: string }>;
-}) {
-  const { locale } = await params;
-  const t = await getTranslations();
+// Mygtukas „Atsitiktinis įrašas“: nukreipia į atsitiktinį savo dienoraščio įrašą.
+export default async function RandomPage() {
   const user = await getCurrentUser();
-
-  const where: Prisma.MediaItemWhereInput = { userId: user?.id ?? "__no_user__" };
-
+  if (!user) return <SignInNeeded />;
+  const where = { userId: user.id, status: { not: "WATCHLIST" as const } };
   const count = await db.mediaItem.count({ where });
-  if (count > 0) {
-    const skip = Math.floor(Math.random() * count);
-    const [item] = await db.mediaItem.findMany({ where, skip, take: 1 });
-    if (item) redirect({ href: `/media/${item.id}`, locale });
-  }
-
-  return (
-    <main className="mx-auto max-w-3xl px-4 py-20 text-center">
-      <p className="text-white/55">{t("home.empty")}</p>
-    </main>
-  );
+  const item = count
+    ? await db.mediaItem.findFirst({ where, orderBy: { id: "asc" }, skip: Math.floor(Math.random() * count), select: { id: true } })
+    : null;
+  redirect({ href: item ? `/media/${item.id}` : "/", locale: await getLocale() });
 }
