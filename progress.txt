@@ -124,7 +124,7 @@ DARBU ZURNALAS (naujausias virsuje)
 -------------------------------------------------------------------------
 2026-12-24
   - SASAJA v2 pagal vartotojo sasajos laboratorini darba LD4 (FR-01..FR-13,
-    NFR-01..NFR-07). Commitinta atskiroje sakoje, i serveri DAR NEIDIEGTA.
+    NFR-01..NFR-07). IDIEGTA media.kondev.app (ef41916).
     * Matomumas: nauja reiksme EVERYONE ("Visiems"); PUBLIC = "Draugams"
       (numatyta), PRIVATE = "Tik man", UNLISTED veikia kaip PRIVATE. Visos
       patikros vienoje vietoje: src/lib/visibility.ts.
@@ -139,9 +139,10 @@ DARBU ZURNALAS (naujausias virsuje)
       CategoryNav, FollowingFeed, NowPlaying, OnThisDay, ThemeSwitcher,
       ConfirmSubmitButton.
     * Testai: npm test (tests/: matomumas, vertimai, temu kontrastas).
-  - KITAS ZINGSNIS: 1) sujungti saka su main; 2) serverio DB pritaikyti su psql
-    prisma/migrations/20261224190000_visibility_everyone/migration.sql (tik
-    prideda, sena versija su ja veikia); 3) tik tada diegti nauja koda.
+  - DIEGIMAS: DB kopija pries pakeitima, migration.sql pritaikyta su psql, senas
+    atvaizdas paliktas kaip media-moviedb-app:pre-ui-v2 (atstatymui).
+  - KITAS ZINGSNIS: prisijungus isbandyti savo dienorasti gyvai, ypac savo TMDB ir
+    IGDB raktu ivedima nustatymuose (automatiskai netikrinta).
 
 2026-07-04
   - BAIGTA: IGDB (zaidimai) integracija. Twitch raktai (private/Twitch_ID.txt)
