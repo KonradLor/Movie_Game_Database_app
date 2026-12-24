@@ -123,6 +123,9 @@ FAZIU BUSENA
 DARBU ZURNALAS (naujausias virsuje)
 -------------------------------------------------------------------------
 2026-12-24
+  - REGISTRACIJA LAIKINAI UZDARYTA (Konrado prasymu): visi "Registruotis" mygtukai
+    veda i /registracija su pranesimu. Ijungti vel: src/lib/links.ts ENROLL_URL
+    (sena reiksme komentare) - TIK kai Konradas pasakys.
   - SASAJA v2 pagal vartotojo sasajos laboratorini darba LD4 (FR-01..FR-13,
     NFR-01..NFR-07). IDIEGTA media.kondev.app (ef41916).
     * Matomumas: nauja reiksme EVERYONE ("Visiems"); PUBLIC = "Draugams"

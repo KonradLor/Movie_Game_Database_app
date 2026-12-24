@@ -76,6 +76,9 @@
   /* Telefone matomas tik MobileGate: po juo nelieka nei slinkties, nei Tab sustojimų. */
   @media (max-width: 767px) {
     body > header, body > footer, #turinys { display: none; }
+    /* Pranešimas apie uždarytą registraciją matomas ir telefone */
+    body:has(.phone-ok) #turinys { display: block; }
+    body:has(.phone-ok) > main { display: none !important; }
   }
   body {
     min-height: 100vh;
