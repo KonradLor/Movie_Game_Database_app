@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { auth } from "@/auth";
 import { db } from "./db";
+import { REGISTRATION_OPEN } from "./links";
 import { decryptSecret, encryptSecret, isEncrypted } from "./secret-box";
 
 // Dabartinis prisijunges vartotojas (DB irasas). Pirma karta prisijungus -
@@ -36,9 +37,10 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
 
   let user = await db.user.findUnique({ where: { sub: key } });
   if (!user) {
+    const isAdmin = key === (process.env.ADMIN_EMAIL || "").toLowerCase();
+    if (!REGISTRATION_OPEN && !isAdmin) return null; // registracija uzdaryta - nekuriam
     // Naujas vartotojas - priskiriam seka nr. (kiek jau yra + 1)
     const count = await db.user.count();
-    const isAdmin = key === (process.env.ADMIN_EMAIL || "").toLowerCase();
     user = await db.user.create({
       data: {
         sub: key,

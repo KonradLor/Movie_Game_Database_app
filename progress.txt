@@ -124,8 +124,9 @@ DARBU ZURNALAS (naujausias virsuje)
 -------------------------------------------------------------------------
 2026-12-24
   - REGISTRACIJA LAIKINAI UZDARYTA (Konrado prasymu): visi "Registruotis" mygtukai
-    veda i /registracija su pranesimu. Ijungti vel: src/lib/links.ts ENROLL_URL
-    (sena reiksme komentare) - TIK kai Konradas pasakys.
+    veda i /registracija su pranesimu, o nauju paskyru dienorastis neileidzia
+    (src/auth.ts signIn, src/lib/current-user.ts). Authentik neliestas. Ijungti vel:
+    src/lib/links.ts REGISTRATION_OPEN = true - TIK kai Konradas pasakys.
   - SERVERIO RESURSAI REZERVUOTI super_student_app projektui iki nenumatytos datos,
     kol Konradas pats vel ijungs registracija. (Tik irasas: serverio nustatymai ir
     resursu ribos nekeisti.)
